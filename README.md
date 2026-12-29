@@ -59,3 +59,4 @@ Commit to `main`. Your existing Netlify site should automatically deploy a new p
 - In Check-ins → Training history, click **Edit rating** to change it.
 - Reopen the app to confirm rating persistence.
 - If sync configured, sign in on one device, log a workout, then sign in on another device and check that it appears there. If not, read the status message under **Account & sync** and verify the Supabase SQL and settings.
+Supabase cloud syncing configured.
