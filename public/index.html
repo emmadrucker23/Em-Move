@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta content="width=device-width,initial-scale=1,viewport-fit=cover" name="viewport"/>
+<meta content="#151515" name="theme-color"/>
+<meta content="At-home workouts, classes and check-ins, built around your available time." name="description"/>
+<title>EM-Move — At-home fitness</title>
+<link href="icon.svg" rel="icon" type="image/svg+xml"/>
+<link href="manifest.webmanifest" rel="manifest"/>
+<link href="styles.css?v=17" rel="stylesheet"/>
+</head>
+<body>
+<div class="app" id="app">
+<header class="header">
+<div class="header-inner">
+<a aria-label="EM-Move home" class="wordmark" href="#today" id="home-link">EM<span class="wordmark-second">-Move</span><span class="mark-dot">.</span></a>
+<nav aria-label="Main navigation" class="desktop-nav">
+<button class="nav-link active" data-view="today" type="button">Today</button>
+<button class="nav-link" data-view="plan" type="button">Your plan</button>
+<button class="nav-link" data-view="classes" type="button">Classes</button>
+<button class="nav-link" data-view="reviews" type="button">Check-ins</button>
+</nav>
+<div class="header-end"><button aria-label="Preferences" class="settings-link" data-view="settings" type="button">Preferences</button></div>
+</div>
+</header>
+<main class="main">
+<section aria-label="Today" class="page active" id="page-today">
+<div class="today-intro">
+<div><h1>Today’s<br/><em>training.</em></h1></div>
+</div>
+<div class="today-grid">
+<div class="featured-session">
+<div class="on-dark-row"><span>YOUR AT-HOME SESSION</span><span id="session-serial">01 / 01</span></div>
+<div class="feature-bottom"><div><p class="upper-eyebrow" id="focus-label">ADAPTIVE TRAINING</p><h2 id="session-title">Full-body<br/>foundation</h2><div class="tag-row" id="session-tags"></div></div><button class="light-button" id="view-session" type="button">View session</button></div>
+</div>
+<div class="weekly-summary"><div class="small-heading"><span>THIS WEEK</span></div><h3>Weekly<br/><em>coverage.</em></h3><div class="coverage-count"><strong id="coverage-count">0<span> / 5</span></strong><span>STRENGTH PATTERNS<br/>TRAINED THIS WEEK</span></div><div class="coverage-list" id="coverage-mini"></div><button class="text-link" data-view="plan" type="button">Explore your week</button></div>
+</div>
+<section class="home-time-section" aria-label="Choose workout length">
+<div class="today-time minute-picker" id="time-display">
+<div class="minute-picker-top"><span class="tiny-label">HOW MUCH TIME TODAY?</span><span class="minute-picker-current" id="home-selected-time" aria-live="polite">Choose a time</span></div>
+<div class="home-time-options" id="home-time-options" role="group" aria-label="Choose today's workout length">
+<button type="button" data-home-minutes="10" aria-pressed="false">10 <small>MIN</small></button>
+<button type="button" data-home-minutes="15" aria-pressed="false">15 <small>MIN</small></button>
+<button type="button" data-home-minutes="20" aria-pressed="false">20 <small>MIN</small></button>
+<button type="button" data-home-minutes="30" aria-pressed="false">30 <small>MIN</small></button>
+<button type="button" data-home-minutes="45" aria-pressed="false">45 <small>MIN</small></button>
+<button type="button" data-home-minutes="60" aria-pressed="false">60 <small>MIN</small></button>
+</div>
+<button class="subtle-link minute-picker-more" id="change-time" type="button">Other time or rest day</button>
+</div>
+</section>
+<div class="review-reminder hidden" id="review-reminder"><div><span class="eyebrow">TIME TO REFLECT</span><strong id="reminder-heading">Your check-in is ready.</strong></div><button class="text-link" id="reminder-open" type="button">Review now</button></div>
+<div class="section-top training-top" id="training-anchor"><div><h2>Today's training</h2></div><div class="training-actions"><span class="fine" id="routine-minutes"></span><button class="text-link" id="back-focus-now" type="button">Back &amp; posture</button></div></div>
+<div class="training-panel" id="training-panel"></div>
+<div class="section-top"><div><h2>Press play instead.</h2></div><button class="text-link" data-view="classes" type="button">View class library</button></div>
+<div class="suggested-videos" id="suggested-videos"></div>
+</section>
+<section aria-label="Your plan" class="page" id="page-plan">
+<div class="page-heading"><h1>Your<br/><em>week.</em></h1></div>
+<div class="plan-banner"><div><span class="tiny-label">THIS WEEK</span><h2 id="plan-dates">—</h2></div><div class="plan-numbers"><div><strong id="plan-sessions">0 / 2</strong><span>SESSIONS</span></div><div><strong id="plan-minutes">0 / 50</strong><span>MINUTES</span></div></div></div>
+<div class="week-strip" id="week-strip"></div>
+<div class="section-top"><div><h2>What you've trained.</h2></div><span class="fine">Updates when you log workouts</span></div>
+<div class="coverage-grid" id="coverage-grid"></div>
+<div class="lower-plan plan-builder-only"><div class="paper-panel"><h3>Customize your workout</h3><label for="plan-mode">Training style</label><select id="plan-mode"><option value="balanced">Recommended / balanced</option><option value="strength">Strength</option><option value="cardio">Cardio</option><option value="recovery">Recovery &amp; mobility</option><option value="posture">Back &amp; posture</option></select><label for="plan-equipment">Available equipment</label><select id="plan-equipment"><option value="all">Full home kit (mat + 5–20 lb dumbbells + bands)</option><option value="dumbbells">Mat + dumbbells</option><option value="bands">Mat + resistance bands</option><option value="none">Mat + bodyweight</option></select><button class="black-button full-button" id="regenerate" type="button">Update today's session</button></div></div>
+</section>
+<section aria-label="Workout classes" class="page" id="page-classes">
+<div class="page-heading"><h1>Workout<br/><em>library.</em></h1></div>
+<form class="smart-search" id="class-search-form" role="search">
+<label for="class-query">FIND A CLASS</label>
+<div class="search-line"><input id="class-query" name="search_query" required type="search" maxlength="180" autocomplete="off" placeholder="20-min low-impact Pilates, no jumping…" aria-label="Describe the workout you want"/><button type="submit" id="class-search-submit" class="black-button">Find classes</button></div>
+</form>
+<div class="instructor-filter"><div class="instructor-top"><span class="tiny-label">FAVORITE INSTRUCTORS</span><button type="button" id="clear-class-search" class="subtle-link">Clear search</button></div>
+<div id="favorite-instructors" class="favorite-chips"></div>
+<form id="add-instructor-form" class="add-instructor"><label for="add-instructor">Add a YouTube instructor</label><div><input id="add-instructor" type="text" maxlength="65" placeholder="Instructor name" autocomplete="off"/><button type="submit" aria-label="Add instructor">Add +</button></div></form>
+</div>
+<div class="class-search-feedback"><p class="class-search-status" id="class-search-status" role="status" aria-live="polite"></p></div>
+<div class="class-filters"><div aria-label="Class type" class="filter-scroll" id="type-filters" role="group"><button class="filter-chip selected" data-type="all">All classes</button><button class="filter-chip" data-type="strength">Strength</button><button class="filter-chip" data-type="posture" type="button">Back &amp; posture</button><button class="filter-chip" data-type="pilates">Pilates</button><button class="filter-chip" data-type="cardio">Cardio</button><button class="filter-chip" data-type="recovery">Yoga &amp; recovery</button></div><label class="duration-filter">TIME <select id="video-duration"><option value="all">Any duration</option><option value="10">10 minutes</option><option value="15">15 minutes</option><option value="20">20 minutes</option><option value="30">30 minutes</option><option value="40">40–45 minutes</option></select></label></div>
+<div class="class-results-meta"><span id="video-result-count">CURATED CLASSES</span></div>
+<div class="video-grid" id="video-grid"></div>
+</section>
+<section aria-label="Goals and check-ins" class="page" id="page-reviews">
+<div class="page-heading"><h1>Goals &amp;<br/><em>check-ins.</em></h1></div>
+<div aria-label="Goal period" class="period-toggle" role="group"><button class="period-tab active" data-period="week" type="button">Weekly</button><button class="period-tab" data-period="biweek" type="button">Every two weeks</button><button class="period-tab" data-period="month" type="button">Monthly</button></div>
+<div class="period-header"><div><span class="eyebrow" id="period-title">THIS WEEK</span><h2 id="period-range"></h2></div><p id="next-review-label"></p></div>
+<div class="goal-cards" id="goal-cards"></div>
+<div class="two-column review-columns"><form class="paper-panel" id="goal-form"><h3>Goals for this period.</h3><label for="goal-sessions">Number of workout sessions</label><input id="goal-sessions" max="60" min="1" required="" type="number"/><label for="goal-minutes">Total workout minutes</label><input id="goal-minutes" max="6000" min="10" required="" type="number"/><button class="black-button full-button" type="submit">Save goals</button><p class="inline-feedback" id="goal-feedback" role="status"></p></form>
+<form class="paper-panel" id="review-form"><h3>How's it going?</h3><label for="review-energy">How has your energy felt?</label><select id="review-energy"><option value="">Choose one</option><option value="low">Low</option><option value="steady">Steady</option><option value="good">Good</option></select><label for="review-recovery">How has recovery felt?</label><select id="review-recovery"><option value="">Choose one</option><option value="needs-more">I need more rest</option><option value="balanced">Pretty balanced</option><option value="ready">Ready for more</option></select><label for="review-win">What went well?</label><textarea id="review-win" maxlength="600" placeholder="Even something small..." rows="2"></textarea><label for="review-adjust">What will you adjust?</label><textarea id="review-adjust" maxlength="600" placeholder="What would make next period easier?" rows="2"></textarea><button class="black-button full-button" type="submit">Save check-in</button><p class="inline-feedback" id="review-feedback" role="status"></p></form></div>
+<div class="section-top"><div><h2>Previous check-ins.</h2></div></div><div class="history-list" id="review-history"></div>
+<div class="section-top"><div><h2>Training history.</h2></div></div><div class="history-list" id="session-history"></div>
+</section>
+<section aria-label="Preferences" class="page" id="page-settings">
+<div class="page-heading"><h1>Your<br/><em>settings.</em></h1></div>
+<div class="settings-layout"><form class="paper-panel" id="preferences-form"><label for="profile-name">Name (optional)</label><input id="profile-name" maxlength="45" placeholder="First name"/><label for="profile-equipment">Equipment</label><select id="profile-equipment"><option value="all">My full home kit (mat, 5–20 lb dumbbells, bands)</option><option value="dumbbells">Mat + 5–20 lb dumbbells</option><option value="bands">Mat + resistance bands</option><option value="none">Bodyweight + yoga mat only</option></select><label for="profile-level">Experience</label><select id="profile-level"><option value="beginner">Beginner / getting back into it</option><option value="regular">Comfortable with workouts</option></select><button class="black-button full-button" type="submit">Save preferences</button><p class="inline-feedback" id="pref-feedback" role="status" aria-live="polite"></p></form>
+</div><details class="backup-disclosure" id="backup-disclosure"><summary>Data &amp; backup</summary><div class="backup-inner"><p class="backup-caption">Saved in this browser. Devices do not sync automatically.</p><button class="outline-button full-button" id="export-data" type="button">Export backup</button><label class="outline-button full-button faux-button" for="import-file">Import backup</label><input accept="application/json,.json" class="hidden-input" id="import-file" type="file"/><button class="delete-link" id="delete-data" type="button">Delete data on this device</button><p class="inline-feedback" id="data-feedback" role="status"></p></div></details>
+</section>
+</main>
+<nav aria-label="Mobile navigation" class="mobile-nav"><button class="mobile-tab active" data-view="today" type="button">Today</button><button class="mobile-tab" data-view="plan" type="button">Plan</button><button class="mobile-tab" data-view="classes" type="button">Classes</button><button class="mobile-tab" data-view="reviews" type="button">Check-ins</button><button class="mobile-tab" data-view="settings" type="button">More</button></nav>
+</div>
+<div aria-labelledby="gate-title" aria-modal="true" class="daily-gate hidden" id="daily-gate" role="dialog">
+<div class="gate-inner"><div class="gate-top"><span class="wordmark gate-wordmark">EM<span class="wordmark-second">-Move</span><span class="mark-dot">.</span></span></div><div class="gate-main"><h1 id="gate-title">How much time<br/>do you have to<br/><em>exercise today?</em></h1><div class="gate-choices" id="gate-choices"><button data-minutes="10" type="button">10<span>MIN</span></button><button data-minutes="15" type="button">15<span>MIN</span></button><button data-minutes="20" type="button">20<span>MIN</span></button><button data-minutes="30" type="button">30<span>MIN</span></button><button data-minutes="45" type="button">45<span>MIN</span></button><button data-minutes="60" type="button">60<span>MIN</span></button></div><div class="gate-bottom"><button class="gate-rest" id="rest-today" type="button">Taking a rest day today</button><label class="custom-time">Other <input aria-label="Custom exercise time" id="custom-minutes" max="120" min="5" placeholder="Minutes" type="number"/><button id="custom-submit" type="button">Set time</button></label></div><p class="gate-error" id="gate-error" role="status"></p></div></div>
+</div>
+
+<div class="player-backdrop hidden" id="video-player" role="dialog" aria-modal="true" aria-labelledby="player-title" aria-hidden="true">
+  <div class="player-shell">
+    <div class="player-top"><div><span class="tiny-label">NOW PLAYING</span><h2 id="player-title">Class</h2><p id="player-creator"></p></div><button type="button" class="player-close" id="close-player" aria-label="Close class video">Close</button></div>
+    <div class="player-frame" id="player-frame"></div>
+    <div class="player-bottom"><span>Video by its original YouTube creator.</span><a id="player-youtube-link" href="https://www.youtube.com/" target="_blank" rel="noopener noreferrer">Open on YouTube</a></div>
+  </div>
+</div>
+<script src="exercises.js?v=17"></script><script src="app.js?v=17"></script>
+</body>
+</html>
