@@ -1,4 +1,4 @@
-/* EM-Move v17 · live in-app class discovery and embedded playback. */
+/* EM-Move v18 · class ratings and optional secure cloud sync. */
 (() => {
   'use strict';
   const KEY='minute-mat-v1', PACE_KEY='pace-strength-v1', LEGACY_KEY='setrhythm-v1', EARLIER_KEY='emma-method-v3', PREVIOUS_KEY='form-lifelong-v2', OLD_KEY='the-long-game-v1';
@@ -23,7 +23,7 @@
     {"id":"alvaQZjxY_Y","title":"10 Min Upper Body — No Equipment","creator":"MadFit","minutes":10,"type":"posture","gear":"none","level":"all","patterns":["pull","push"],"desc":"Short bodyweight upper-body session with back and shoulder work."},
     {"id":"tf685ggJv9k","title":"20 Min Back & Biceps — Dumbbells","creator":"Caroline Girvan","minutes":20,"type":"posture","gear":"dumbbells","level":"regular","patterns":["pull"],"desc":"An optional more challenging strength class; use manageable loads and modifications."}
   ];
-  const DEFAULT=()=>({version:3,profile:{name:'',equipment:'all',level:'beginner'},dayChoices:{},sessions:[],plan:null,goals:{week:{sessions:2,minutes:50},biweek:{sessions:4,minutes:100},month:{sessions:8,minutes:200}},reviews:{},favoriteInstructors:[]});
+  const DEFAULT=()=>({version:4,profile:{name:'',equipment:'all',level:'beginner'},dayChoices:{},sessions:[],plan:null,goals:{week:{sessions:2,minutes:50},biweek:{sessions:4,minutes:100},month:{sessions:8,minutes:200}},reviews:{},favoriteInstructors:[],favoriteChanges:{},ratings:{},_changes:{profile:0,plan:0,goals:{week:0,biweek:0,month:0}}});
   const escapeHTML=(v='')=>String(v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const number=(v,lo,hi,fallback)=>{let n=Number(v);return Number.isFinite(n)&&n>=lo&&n<=hi?n:fallback;};
   function localDate(d=new Date()){return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');}
@@ -43,6 +43,20 @@
     for(const p of Object.keys(d.goals)){d.goals[p].sessions=number(d.goals[p].sessions,1,60,DEFAULT().goals[p].sessions);d.goals[p].minutes=number(d.goals[p].minutes,10,6000,DEFAULT().goals[p].minutes);}
     d.reviews=raw.reviews&&typeof raw.reviews==='object'&&!Array.isArray(raw.reviews)?raw.reviews:{};
     d.favoriteInstructors=Array.isArray(raw.favoriteInstructors)?[...new Set(raw.favoriteInstructors.filter(n=>typeof n==='string').map(n=>n.trim().slice(0,65)).filter(Boolean))].slice(0,24):[];
+    d.favoriteChanges={};
+    for(const [key,v] of Object.entries(raw.favoriteChanges||{})){
+      if(!v||typeof v.name!=='string'||key.length>65)continue;
+      d.favoriteChanges[v.name.trim().toLowerCase()]={name:v.name.trim().slice(0,65),active:Boolean(v.active),updatedAt:number(v.updatedAt,0,9e15,0)};
+    }
+    for(const name of d.favoriteInstructors){const k=name.toLowerCase();if(!d.favoriteChanges[k])d.favoriteChanges[k]={name,active:true,updatedAt:1};}
+    d.favoriteInstructors=Object.values(d.favoriteChanges).filter(v=>v.active).sort((a,b)=>b.updatedAt-a.updatedAt).slice(0,24).map(v=>v.name);
+    d.ratings={};
+    for(const [id,r] of Object.entries(raw.ratings||{})){
+      if(!/^[\w-]{11}$/.test(id)||!r||!Number.isInteger(Number(r.score))||Number(r.score)<1||Number(r.score)>5)continue;
+      d.ratings[id]={score:Number(r.score),title:String(r.title||'Workout').slice(0,160),creator:String(r.creator||'').slice(0,65),type:['strength','posture','pilates','cardio','recovery'].includes(r.type)?r.type:'strength',updatedAt:number(r.updatedAt,0,9e15,0)};
+    }
+    d._changes={profile:number(raw._changes?.profile,0,9e15,0),plan:number(raw._changes?.plan,0,9e15,0),goals:{week:0,biweek:0,month:0}};
+    for(const key of ['week','biweek','month'])d._changes.goals[key]=number(raw._changes?.goals?.[key],0,9e15,0);
     if(raw.plan&&typeof raw.plan==='object'&&Array.isArray(raw.plan.exercises)&&raw.plan.exercises.every(e=>EXERCISES.some(available=>available.id===e.id))&&!['gym'].includes(raw.plan.gear))d.plan=raw.plan;
     return d;
   }
@@ -52,10 +66,13 @@
     return sanitize(d);
   }
   let old=readStorage(OLD_KEY), previous=readStorage(PACE_KEY)||readStorage(LEGACY_KEY)||readStorage(EARLIER_KEY)||readStorage(PREVIOUS_KEY), state=sanitize(readStorage(KEY)||previous||(old?.sessions&&old?.profile?migrateOld(old):null));
-  function save(){try{localStorage.setItem(KEY,JSON.stringify(state));}catch(err){console.warn('Storage failed',err);let el=$('data-feedback');if(el)el.textContent='Browser storage is unavailable. Export your data before closing.';}}
-  // Migrate prior brands on the same origin without removing previous saved data.
-  if(!readStorage(KEY)&&previous) save();
+  function save(onlyLocal=false){try{localStorage.setItem(KEY,JSON.stringify(state));}catch(err){console.warn('Storage failed',err);let el=$('data-feedback');if(el)el.textContent='Browser storage is unavailable. Export your data before closing.';}if(!onlyLocal)queueCloudSync();}
   let view='today', period='week', classType='all', classQuery='', liveVideos=[], searchMode='curated', searching=false, searchFeedback='', searchSerial=0, lastPlayerFocus=null;
+  let cloudClient=null, cloudUser=null, cloudConfigured=false, cloudRevision=null, cloudBusy=false, cloudQueued=false, cloudTimeout=null;
+  let cloudStatus='Not connected';
+  let ratingTarget=null;
+  // Migrate prior brands on the same origin without removing previous saved data.
+  if(!readStorage(KEY)&&previous) save(true);
   const today=()=>localDate();
   const weekStart=()=>startMonday(new Date());
   const weekLogs=()=>getSessionsWithin(weekStart(),addDays(weekStart(),7));
@@ -96,14 +113,14 @@
     const used=new Set();const exercises=patterns.map((p,i)=>{let e=chooseExercise(p,used,gear,level,today()+':'+logs.length+':'+i,selected==='posture');if(e)used.add(e.id);return e?{...e,done:false}:null;}).filter(Boolean);
     return {id:'p-'+Date.now(),date:today(),mode:selected,minutes,gear,level,exercises,started:false,planVersion:5};
   }
-  function ensurePlan(){const dc=dayChoice();if(!dc||dc.minutes===0){state.plan=null;return;}if(!state.plan||state.plan.date!==today()||state.plan.minutes!==dc.minutes||(!state.plan.started&&!state.plan.exercises?.some(e=>e.done)&&state.plan.planVersion!==5)){state.plan=makePlan();save();}}
+  function ensurePlan(){const dc=dayChoice();if(!dc||dc.minutes===0){state.plan=null;return;}if(!state.plan||state.plan.date!==today()||state.plan.minutes!==dc.minutes||(!state.plan.started&&!state.plan.exercises?.some(e=>e.done)&&state.plan.planVersion!==5)){state.plan=makePlan();state._changes.plan=Date.now();save();}}
   function openGate(){if(!dayChoice()){$('daily-gate').classList.remove('hidden');document.body.style.overflow='hidden';$('gate-choices').querySelector('button')?.focus();}}
   function closeGate(){$('daily-gate').classList.add('hidden');document.body.style.overflow='';}
   function chooseTime(minutes){
     if(!Number.isFinite(minutes)||minutes<0||minutes>120||(minutes>0&&minutes<5)){$('gate-error').textContent='Choose between 5 and 120 minutes.';return;}
     if(dayChoice()?.minutes===minutes){closeGate();renderToday();return;}
     if(state.plan?.exercises?.some(e=>e.done)&&!confirm('Changing your workout length will replace the exercises you have started. Continue?'))return;
-    state.dayChoices[today()]={minutes,answeredAt:Date.now()};state.plan=null;ensurePlan();save();closeGate();renderAll();navigate('today');
+    state.dayChoices[today()]={minutes,answeredAt:Date.now()};state.plan=null;state._changes.plan=Date.now();ensurePlan();save();closeGate();renderAll();navigate('today');
   }
   function showGate(){const d=dayChoice();$('gate-error').textContent='';$('custom-minutes').value='';$('daily-gate').classList.remove('hidden');document.body.style.overflow='hidden';if(d?.minutes>0)document.querySelector(`[data-minutes="${d.minutes}"]`)?.focus();}
   function navigate(where){if(!['today','plan','classes','reviews','settings'].includes(where))return;view=where;$$('.page').forEach(el=>el.classList.toggle('active',el.id==='page-'+where));$$('[data-view]').forEach(el=>{let active=el.dataset.view===where;el.classList.toggle('active',active);if(active)el.setAttribute('aria-current','page');else el.removeAttribute('aria-current');});if(where==='classes')renderVideos();if(where==='reviews')renderReviews();if(where==='settings')renderSettings();if(where==='plan')renderPlan();if(where==='today')renderToday();window.scrollTo(0,0);}
@@ -139,14 +156,35 @@
   }
   function sameCreator(a,b){return String(a||'').trim().toLowerCase()===String(b||'').trim().toLowerCase();}
   function isFavorite(name){return state.favoriteInstructors.some(x=>sameCreator(x,name));}
-  function toggleFavorite(name){name=String(name||'').trim().slice(0,65);if(!name)return;state.favoriteInstructors=isFavorite(name)?state.favoriteInstructors.filter(x=>!sameCreator(x,name)):[...state.favoriteInstructors,name].slice(0,24);save();renderVideos();renderSuggestions();}
+  function toggleFavorite(name){name=String(name||'').trim().slice(0,65);if(!name)return;const active=!isFavorite(name);state.favoriteChanges[name.toLowerCase()]={name,active,updatedAt:Date.now()};state.favoriteInstructors=Object.values(state.favoriteChanges).filter(v=>v.active).sort((a,b)=>b.updatedAt-a.updatedAt).slice(0,24).map(v=>v.name);save();renderVideos();renderSuggestions();}
   function renderFavorites(){
     $('favorite-instructors').innerHTML=state.favoriteInstructors.length?state.favoriteInstructors.map((name,i)=>`<span class="favorite-chip">${escapeHTML(name)} <button type="button" data-remove-favorite="${i}" aria-label="Remove ${escapeHTML(name)} from favorites">×</button></span>`).join(''):'<span class="favorites-empty">Star an instructor on any class, or add one here.</span>';
   }
   function preferredScore(v){return isFavorite(v.creator)?55:0;}
+  function ratingBoost(v){
+    const own=state.ratings[v.id];let bonus=own?(own.score-3)*22:0;
+    const others=Object.values(state.ratings).filter(r=>r.score>=4||r.score<=2);
+    const sameCreatorRatings=others.filter(r=>sameCreator(r.creator,v.creator));
+    if(sameCreatorRatings.length)bonus+=Math.round(sameCreatorRatings.reduce((a,r)=>a+(r.score-3)*8,0)/sameCreatorRatings.length);
+    const sameTypeRatings=others.filter(r=>r.type===v.type);
+    if(sameTypeRatings.length)bonus+=Math.round(sameTypeRatings.reduce((a,r)=>a+(r.score-3)*7,0)/sameTypeRatings.length);
+    return Math.max(-65,Math.min(65,bonus));
+  }
+  function openRatingModal(v){
+    if(!v||!/^[\w-]{11}$/.test(v.id))return;
+    ratingTarget={id:v.id,title:String(v.title||'Workout'),creator:String(v.creator||''),type:v.type||'strength'};
+    $('rating-title').textContent=ratingTarget.title;$('rating-feedback').textContent='';
+    $('rating-choice').value=String(state.ratings[v.id]?.score||'');
+    $('rating-overlay').classList.remove('hidden');$('rating-overlay').setAttribute('aria-hidden','false');$('rating-choice').focus();
+  }
+  function closeRatingModal(){ratingTarget=null;$('rating-overlay').classList.add('hidden');$('rating-overlay').setAttribute('aria-hidden','true');}
+  function submitRating(){if(!ratingTarget)return;const score=Number($('rating-choice').value);if(!Number.isInteger(score)||score<1||score>5){$('rating-feedback').textContent='Choose a rating first.';return;}
+    state.ratings[ratingTarget.id]={...ratingTarget,score,updatedAt:Date.now()};
+    save();closeRatingModal();renderAll();
+  }
   function scoreSuggested(v,mins,gear,preferred){
     if(!gearAllows({gear:v.gear},gear)||(state.profile.level==='beginner'&&v.level==='regular'))return -Infinity;
-    let s=110-Math.abs(v.minutes-mins)*4+preferredScore(v);
+    let s=110-Math.abs(v.minutes-mins)*4+preferredScore(v)+ratingBoost(v);
     if(preferred&&v.patterns.some(p=>preferred.includes(p)))s+=30;
     if(weekLogs().some(l=>l.title===v.title))s-=12;
     return s;
@@ -167,7 +205,7 @@
     if(!validId)return '';
     const views=Number(v.views)||0;
     const viewsLabel=views>=1e6?`${(views/1e6).toFixed(views>=1e7?0:1).replace(/\.0$/,'')}M views`:views>=1000?`${(views/1000).toFixed(views>=1e5?0:1).replace(/\.0$/,'')}K views`:'';
-    return `<article class="video-card"><div class="video-image"><button type="button" class="video-cover" data-play-video="${v.id}" aria-label="Play ${escapeHTML(v.title)} inside EM-Move"><img loading="lazy" src="https://i.ytimg.com/vi/${v.id}/hqdefault.jpg" alt="" referrerpolicy="no-referrer"><span class="video-play" aria-hidden="true">▶</span></button><span class="video-length">${v.minutes} MIN</span></div><div class="video-info"><div class="creator-row"><span class="eyebrow">${escapeHTML(v.type.toUpperCase())} / ${escapeHTML(v.creator.toUpperCase())}</span><button type="button" class="favorite-toggle ${fav?'is-favorite':''}" aria-pressed="${fav}" aria-label="${fav?'Remove':'Add'} ${escapeHTML(v.creator)} ${fav?'from':'to'} favorite instructors" data-favorite-creator="${escapeHTML(v.creator)}">${fav?'★ Favorite':'☆ Favorite'}</button></div><h3>${escapeHTML(v.title)}</h3>${viewsLabel?`<p class="video-popularity">${viewsLabel}</p>`:''}<div class="video-links"><button type="button" class="watch-in-app" data-play-video="${v.id}">Watch class</button><button type="button" data-log-video="${v.id}">Log class</button></div></div></article>`;
+    return `<article class="video-card"><div class="video-image"><button type="button" class="video-cover" data-play-video="${v.id}" aria-label="Play ${escapeHTML(v.title)} inside EM-Move"><img loading="lazy" src="https://i.ytimg.com/vi/${v.id}/hqdefault.jpg" alt="" referrerpolicy="no-referrer"><span class="video-play" aria-hidden="true">▶</span></button><span class="video-length">${v.minutes} MIN</span></div><div class="video-info"><div class="creator-row"><span class="eyebrow">${escapeHTML(v.type.toUpperCase())} / ${escapeHTML(v.creator.toUpperCase())}</span><button type="button" class="favorite-toggle ${fav?'is-favorite':''}" aria-pressed="${fav}" aria-label="${fav?'Remove':'Add'} ${escapeHTML(v.creator)} ${fav?'from':'to'} favorite instructors" data-favorite-creator="${escapeHTML(v.creator)}">${fav?'★ Favorite':'☆ Favorite'}</button></div><h3>${escapeHTML(v.title)}</h3>${state.ratings[v.id]?`<p class="rated-class">${'★'.repeat(state.ratings[v.id].score)}${'☆'.repeat(5-state.ratings[v.id].score)} <span>Your rating</span></p>`:''}${viewsLabel?`<p class="video-popularity">${viewsLabel}</p>`:''}<div class="video-links"><button type="button" class="watch-in-app" data-play-video="${v.id}">Watch class</button><button type="button" data-log-video="${v.id}">Log class</button></div></div></article>`;
   }
   function openVideoPlayer(id){
     const v=[...liveVideos,...VIDEO_LIBRARY].find(x=>x.id===id);
@@ -221,7 +259,7 @@
     if(opts.type&&v.type!==opts.type&&searchMode!=='live')return -Infinity;
     const tokens=q.toLowerCase().split(/[^a-z0-9]+/).filter(w=>w.length>=3&&!['min','mins','minute','minutes','workout','class','with','that','have','want','from','home','some','for','the'].includes(w));
     const text=(v.title+' '+v.creator+' '+v.type+' '+v.desc+' '+v.gear).toLowerCase();
-    let s=100+preferredScore(v);
+    let s=100+preferredScore(v)+ratingBoost(v);
     if(opts.minutes)s-=Math.abs(v.minutes-opts.minutes)*5;
     else if(dayChoice()?.minutes)s-=Math.abs(v.minutes-dayChoice().minutes)*0.6;
     for(const token of tokens){if(text.includes(token))s+=14;else if(token==='arms'&&v.patterns.includes('push'))s+=7;else if(token==='back'&&v.patterns.includes('pull'))s+=11;else if(token==='core'&&v.patterns.includes('core'))s+=7;}
@@ -235,7 +273,7 @@
     let all=(searchMode==='live'&&liveVideos.length?liveVideos:VIDEO_LIBRARY);
     let videos=all.filter(v=>classType==='all'||v.type===classType)
       .filter(v=>duration==='all'||(duration==='40'?v.minutes>=40:v.minutes===Number(duration)))
-      .map(v=>({v,score:classQuery?scoreSearch(v,classQuery,opts):100+preferredScore(v)-(dayChoice()?.minutes?Math.abs(v.minutes-dayChoice().minutes):0)}))
+      .map(v=>({v,score:classQuery?scoreSearch(v,classQuery,opts):100+preferredScore(v)+ratingBoost(v)-(dayChoice()?.minutes?Math.abs(v.minutes-dayChoice().minutes):0)}))
       .filter(o=>o.score!==-Infinity).sort((a,b)=>b.score-a.score);
     return videos.map(o=>o.v);
   }
@@ -308,18 +346,133 @@
     $('review-energy').value=saved.energy||'';$('review-recovery').value=saved.recovery||'';$('review-win').value=saved.win||'';$('review-adjust').value=saved.adjust||'';
     $('review-feedback').textContent=saved.savedAt?'Check-in saved. You can update it.':'';$('goal-feedback').textContent='';
     $('review-history').innerHTML=Object.values(state.reviews).filter(r=>r&&r.period===period).sort((a,b)=>b.start.localeCompare(a.start)).slice(0,15).map(r=>`<div class="history-row"><div><strong>${labelDate(parseDate(r.start))} / ${period==='month'?'Monthly':period==='week'?'Weekly':'Two weeks'}</strong>${r.win?`<p>Win: ${escapeHTML(r.win)}</p>`:''}${r.adjust?`<p>Next: ${escapeHTML(r.adjust)}</p>`:''}</div><time>${r.savedAt?labelDate(new Date(r.savedAt)):'Saved'}</time></div>`).join('')||'<div class="empty-list">Your saved reflections will appear here.</div>';
-    $('session-history').innerHTML=[...state.sessions].sort((a,b)=>(b.created||0)-(a.created||0)).slice(0,40).map(s=>`<div class="history-row"><div><strong>${escapeHTML(String(s.title||'Workout'))}</strong><p>${number(s.minutes,1,180,20)} min · ${escapeHTML(String(s.source||'Workout'))} · ${s.patterns?.map(p=>escapeHTML(TYPES[p]||'')).join(', ')||'Movement session'}</p></div><time>${escapeHTML(s.date)}</time></div>`).join('')||'<div class="empty-list">No workouts logged yet. Your training history starts with one session.</div>';
+    $('session-history').innerHTML=[...state.sessions].sort((a,b)=>(b.created||0)-(a.created||0)).slice(0,40).map(s=>`<div class="history-row"><div><strong>${escapeHTML(String(s.title||'Workout'))}</strong><p>${number(s.minutes,1,180,20)} min · ${escapeHTML(String(s.source||'Workout'))} · ${s.patterns?.map(p=>escapeHTML(TYPES[p]||'')).join(', ')||'Movement session'}</p>${s.videoId?`<button type="button" class="history-rate" data-rate-history="${escapeHTML(s.id)}">${state.ratings[s.videoId]?'★ '+state.ratings[s.videoId].score+'/5 · Edit rating':'☆ Rate this class'}</button>`:''}</div><time>${escapeHTML(s.date)}</time></div>`).join('')||'<div class="empty-list">No workouts logged yet. Your training history starts with one session.</div>';
   }
   function renderSettings(){$('profile-name').value=state.profile.name;$('profile-equipment').value=state.profile.equipment;$('profile-level').value=state.profile.level;}
   function renderAll(){renderToday();renderPlan();renderVideos();renderReviews();renderSettings();}
   function logVideo(id){let v=[...VIDEO_LIBRARY,...liveVideos].find(x=>x.id===id);if(!v)return;const mins=v.minutes;if(!confirm(`Log ${v.title} as completed today (${mins} minutes)? Only log a class after you’ve done it.`))return;
-    state.sessions.push({id:'s'+Date.now(),created:Date.now(),date:today(),title:v.title,minutes:mins,patterns:v.patterns,source:'YouTube · '+v.creator,type:v.type});state.plan=null;ensurePlan();save();renderAll();navigate('reviews');}
-  function swap(index){const pl=state.plan;if(!pl?.exercises?.[index]||pl.exercises[index].done)return;const prev=pl.exercises[index],used=new Set(pl.exercises.filter((_,i)=>i!==index).map(e=>e.id));const alternatives=EXERCISES.filter(e=>e.type===prev.type&&gearAllows(e,pl.gear)&&(pl.level==='regular'||e.level==='all')&&!used.has(e.id)&&e.id!==prev.id);if(!alternatives.length){alert('No other exercise is available for this movement with your current equipment.');return;}const next=alternatives[hash(Date.now()+index)%alternatives.length];pl.exercises[index]={...next,done:false};save();renderToday();}
+    state.sessions.push({id:'s'+Date.now()+'-'+Math.random().toString(36).slice(2,7),created:Date.now(),date:today(),title:v.title,videoId:v.id,creator:v.creator,minutes:mins,patterns:v.patterns,source:'YouTube · '+v.creator,type:v.type});state.plan=null;state._changes.plan=Date.now();ensurePlan();save();renderAll();navigate('reviews');openRatingModal(v);}
+  function swap(index){const pl=state.plan;if(!pl?.exercises?.[index]||pl.exercises[index].done)return;const prev=pl.exercises[index],used=new Set(pl.exercises.filter((_,i)=>i!==index).map(e=>e.id));const alternatives=EXERCISES.filter(e=>e.type===prev.type&&gearAllows(e,pl.gear)&&(pl.level==='regular'||e.level==='all')&&!used.has(e.id)&&e.id!==prev.id);if(!alternatives.length){alert('No other exercise is available for this movement with your current equipment.');return;}const next=alternatives[hash(Date.now()+index)%alternatives.length];pl.exercises[index]={...next,done:false};state._changes.plan=Date.now();save();renderToday();}
   function finishSession(){let pl=state.plan;if(!pl)return;let completed=pl.exercises.filter(e=>e.done);if(!completed.length){$('log-feedback').textContent='Check off at least one movement you completed before saving.';return;}let minutes=Number($('logged-minutes').value);if(!Number.isInteger(minutes)||minutes<1||minutes>180){$('log-feedback').textContent='Enter an actual session length between 1 and 180 minutes.';return;}
     const effort=$('logged-effort').value;
-    state.sessions.push({id:'s'+Date.now(),created:Date.now(),date:today(),title:pl.mode==='strength'?'Strength foundations':pl.mode==='posture'?'Back & posture':pl.mode==='cardio'?'Cardio & movement':'Mobility & recovery',minutes,patterns:[...new Set(completed.map(e=>e.type))],source:'built',type:pl.mode,completed:completed.length,total:pl.exercises.length,effort,movements:completed.map(e=>({id:e.id,name:e.name,dose:e.dose,load:e.load||null}))});state.plan=null;ensurePlan();save();renderAll();navigate('reviews');}
+    state.sessions.push({id:'s'+Date.now()+'-'+Math.random().toString(36).slice(2,7),created:Date.now(),date:today(),title:pl.mode==='strength'?'Strength foundations':pl.mode==='posture'?'Back & posture':pl.mode==='cardio'?'Cardio & movement':'Mobility & recovery',minutes,patterns:[...new Set(completed.map(e=>e.type))],source:'built',type:pl.mode,completed:completed.length,total:pl.exercises.length,effort,movements:completed.map(e=>({id:e.id,name:e.name,dose:e.dose,load:e.load||null}))});state.plan=null;ensurePlan();save();renderAll();navigate('reviews');}
   function exportData(){let blob=new Blob([JSON.stringify({...state,exportedAt:new Date().toISOString()},null,2)],{type:'application/json'});let url=URL.createObjectURL(blob);let a=document.createElement('a');a.href=url;a.download=`em-move-backup-${today()}.json`;a.click();setTimeout(()=>URL.revokeObjectURL(url),2000);$('data-feedback').textContent='Backup created. Keep it in a safe place.';}
-  async function importData(file){if(!file)return;try{if(file.size>5e6)throw Error('File is too large.');let raw=JSON.parse(await file.text());if(!raw||!Array.isArray(raw.sessions)||!raw.profile)throw Error('Not a recognized workout backup.');if(!confirm('Importing will replace data on this device. Continue?'))return;state=sanitize(raw.version===2||raw.version===3?raw:migrateOld(raw));save();renderAll();$('data-feedback').textContent='Backup imported successfully. Your data is now on this device.';}catch(err){$('data-feedback').textContent='Could not import: '+err.message;}}
+  async function importData(file){if(!file)return;try{if(file.size>5e6)throw Error('File is too large.');let raw=JSON.parse(await file.text());if(!raw||!Array.isArray(raw.sessions)||!raw.profile)throw Error('Not a recognized workout backup.');if(!confirm('Importing will replace data on this device. Continue?'))return;state=sanitize([2,3,4].includes(raw.version)?raw:migrateOld(raw));save();renderAll();$('data-feedback').textContent='Backup imported successfully. Your data is now on this device.';}catch(err){$('data-feedback').textContent='Could not import: '+err.message;}}
+  // Optional account sync. Local storage remains the primary offline copy.
+  function setCloudStatus(text){cloudStatus=text;const el=$('cloud-status');if(el)el.textContent=text;}
+  function renderCloudControls(){
+    $('cloud-login-area').classList.toggle('hidden',Boolean(cloudUser));
+    $('cloud-signed-in').classList.toggle('hidden',!cloudUser);
+    $('cloud-account-name').textContent=cloudUser?.email||'';
+    $('cloud-sync').disabled=!cloudUser||cloudBusy;
+    $('cloud-submit').disabled=!cloudConfigured;
+  }
+  function cloudMessage(text){const el=$('cloud-feedback');if(el)el.textContent=text;}
+  function chooseLatest(a,b,aTime,bTime){return aTime>bTime?a:b;}
+  function mergeState(local,remote){
+    const a=sanitize(local),b=sanitize(remote),m=DEFAULT();m.version=4;
+    m.profile=chooseLatest(a.profile,b.profile,a._changes.profile,b._changes.profile);
+    const up={profile:Math.max(a._changes.profile,b._changes.profile),plan:Math.max(a._changes.plan,b._changes.plan),goals:{}};
+    m.goals={};for(const p of ['week','biweek','month']){
+      m.goals[p]=chooseLatest(a.goals[p],b.goals[p],a._changes.goals[p],b._changes.goals[p]);
+      up.goals[p]=Math.max(a._changes.goals[p],b._changes.goals[p]);
+    }
+    m._changes=up;
+    m.plan=chooseLatest(a.plan,b.plan,a._changes.plan,b._changes.plan);
+    m.dayChoices={...a.dayChoices};for(const [k,v] of Object.entries(b.dayChoices))if(!m.dayChoices[k]||(Number(v.answeredAt)||0)>=(Number(m.dayChoices[k].answeredAt)||0))m.dayChoices[k]=v;
+    m.sessions=[...new Map([...a.sessions,...b.sessions].sort((x,y)=>(x.created||0)-(y.created||0)).map(s=>[String(s.id||s.date+'_'+s.title+'_'+s.created),s])).values()].slice(-10000);
+    m.reviews={...a.reviews};for(const [k,v] of Object.entries(b.reviews))if(!m.reviews[k]||(v.savedAt||0)>=(m.reviews[k].savedAt||0))m.reviews[k]=v;
+    m.ratings={...a.ratings};for(const [k,v] of Object.entries(b.ratings))if(!m.ratings[k]||v.updatedAt>=m.ratings[k].updatedAt)m.ratings[k]=v;
+    m.favoriteChanges={...a.favoriteChanges};for(const [k,v] of Object.entries(b.favoriteChanges))if(!m.favoriteChanges[k]||v.updatedAt>=m.favoriteChanges[k].updatedAt)m.favoriteChanges[k]=v;
+    m.favoriteInstructors=Object.values(m.favoriteChanges).filter(v=>v.active).sort((x,y)=>y.updatedAt-x.updatedAt).slice(0,24).map(v=>v.name);
+    return sanitize(m);
+  }
+  function queueCloudSync(){if(!cloudUser||!cloudConfigured)return;clearTimeout(cloudTimeout);cloudTimeout=setTimeout(()=>syncWithCloud(false),1400);setCloudStatus('Saving locally · Cloud sync pending');}
+  async function syncWithCloud(showResult=false){
+    if(!cloudUser||!cloudClient)return;
+    if(cloudBusy){cloudQueued=true;return;}
+    clearTimeout(cloudTimeout);cloudBusy=true;renderCloudControls();setCloudStatus('Syncing…');
+    const start=JSON.stringify(state);
+    try{
+      let successful=false;for(let tries=0;tries<4;tries++){
+        const {data:remote,error:readError}=await cloudClient.from('em_move_user_state').select('data,revision').eq('user_id',cloudUser.id).maybeSingle();
+        if(readError)throw readError;
+        const merged=remote?mergeState(state,remote.data):sanitize(state);
+        const payload={...merged,version:4};
+        const remoteCanon=remote?{...sanitize(remote.data),version:4}:null;
+        if(remote && JSON.stringify(payload)===JSON.stringify(remoteCanon)){
+          cloudRevision=remote.revision;
+          if(start===JSON.stringify(state)){state=sanitize(payload);save(true);renderAll();}
+          else cloudQueued=true;
+          successful=true;break;
+        }
+        let result;
+        if(remote){
+          result=await cloudClient.from('em_move_user_state').update({data:payload,revision:Number(remote.revision)+1}).eq('user_id',cloudUser.id).eq('revision',remote.revision).select('revision').maybeSingle();
+        }else{
+          result=await cloudClient.from('em_move_user_state').insert({user_id:cloudUser.id,data:payload,revision:1}).select('revision').maybeSingle();
+        }
+        if(result.error){if(result.error.code==='23505')continue;throw result.error;}
+        if(!result.data)continue; // Another device updated first; re-read and merge.
+        cloudRevision=result.data.revision;
+        if(start===JSON.stringify(state)){
+          state=sanitize(payload);save(true);renderAll();
+        }else{
+          // New local edits happened while syncing. Upload them after this round.
+          cloudQueued=true;
+        }
+        successful=true;break;
+      }
+      if(!successful)throw Error('Another device updated your workouts. Try syncing again.');
+      setCloudStatus('Synced to your account');if(showResult)cloudMessage('Your workouts are up to date.');
+    }catch(err){setCloudStatus('Saved on this device · Sync unavailable');cloudMessage('Couldn’t sync: '+String(err.message||'Please retry.').slice(0,150));}
+    finally{cloudBusy=false;renderCloudControls();if(cloudQueued){cloudQueued=false;queueCloudSync();}}
+  }
+  async function initCloud(){
+    setCloudStatus('Checking cloud connection…');
+    try{
+      const res=await fetch('/.netlify/functions/app-config',{cache:'no-store'});
+      if(!res.ok)throw Error('No cloud configuration');
+      const config=await res.json();
+      if(!config.configured){setCloudStatus('Cloud sync not set up yet');renderCloudControls();return;}
+      if(!window.supabase?.createClient)throw Error('Sign-in library could not load. Check your connection.');
+      cloudClient=window.supabase.createClient(config.url,config.publishableKey,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});
+      cloudConfigured=true;
+      const {data,error}=await cloudClient.auth.getSession();if(error)throw error;
+      cloudUser=data?.session?.user||null;
+      renderCloudControls();
+      setCloudStatus(cloudUser?'Account connected · Syncing…':'Cloud available · Sign in to sync');
+      if(cloudUser)await syncWithCloud(false);
+      cloudClient.auth.onAuthStateChange((event,session)=>{
+        const next=session?.user||null;
+        if(next?.id===cloudUser?.id)return;
+        cloudUser=next;cloudRevision=null;renderCloudControls();
+        if(next){setTimeout(()=>syncWithCloud(false),0);}else setCloudStatus('Signed out · Saved on this device');
+      });
+    }catch(err){cloudConfigured=false;setCloudStatus('Cloud sync unavailable · Local saving active');cloudMessage(String(err.message||''));renderCloudControls();}
+  }
+  async function cloudAuthAction(){
+    if(!cloudClient)return cloudMessage('Cloud sync needs setup first.');
+    const email=$('cloud-email').value.trim(),password=$('cloud-password').value;
+    if(!email||password.length<6)return cloudMessage('Enter your email and a password of at least six characters.');
+    const register=$('cloud-mode').value==='register';cloudMessage('Connecting…');$('cloud-submit').disabled=true;
+    try{
+      const response=register?await cloudClient.auth.signUp({email,password,options:{emailRedirectTo:location.origin}}):await cloudClient.auth.signInWithPassword({email,password});
+      if(response.error)throw response.error;
+      if(response.data.session){cloudUser=response.data.session.user;renderCloudControls();await syncWithCloud(true);cloudMessage('Signed in. Your local history is linked with this account.');}
+      else cloudMessage('Check your email to confirm your account, then sign in here.');
+      $('cloud-password').value='';
+    }catch(err){cloudMessage('Sign-in error: '+String(err.message||'Please try again.').slice(0,160));}
+    finally{$('cloud-submit').disabled=!cloudConfigured;}
+  }
+  async function cloudSignOut(){
+    if(!cloudClient)return;
+    clearTimeout(cloudTimeout);
+    if(cloudBusy){cloudMessage('Finish syncing before signing out.');return;}
+    const {error}=await cloudClient.auth.signOut();
+    if(error){cloudMessage(error.message);return;}
+    cloudUser=null;cloudRevision=null;setCloudStatus('Signed out · Data remains on this device');renderCloudControls();cloudMessage('Signed out. Local workouts remain here.');
+  }
   function wire(){
     $$('[data-view]').forEach(btn=>btn.addEventListener('click',()=>navigate(btn.dataset.view)));
     $('home-link').addEventListener('click',e=>{e.preventDefault();navigate('today');});
@@ -332,16 +485,16 @@
     $('back-focus-now').addEventListener('click',()=>{
       if(isRest()){showGate();return;}
       if(state.plan?.exercises?.some(e=>e.done)&&!confirm('Replace today’s partially completed workout?'))return;
-      state.plan=makePlan('posture');save();renderAll();navigate('today');
+      state.plan=makePlan('posture');state._changes.plan=Date.now();save();renderAll();navigate('today');
       $('training-anchor').scrollIntoView({behavior:'smooth',block:'start'});
     });
     $('reminder-open').addEventListener('click',()=>{period=$('review-reminder').dataset.period||'week';navigate('reviews');});
     $('view-session').addEventListener('click',()=>{if(isRest()){showGate();return;}$('training-anchor').scrollIntoView({behavior:'smooth',block:'start'});});
-    $('training-panel').addEventListener('click',e=>{let swapButton=e.target.closest('[data-swap]');if(swapButton){swap(Number(swapButton.dataset.swap));return;}if(e.target.closest('#toggle-log')){state.plan.started=!state.plan.started;save();renderToday();return;}if(e.target.closest('#save-session'))finishSession();});
-    $('training-panel').addEventListener('change',e=>{let cb=e.target.closest('[data-exercise]');if(!cb||!state.plan)return;let item=state.plan.exercises[Number(cb.dataset.exercise)];if(item)item.done=cb.checked;save();renderToday();});
-    $('training-panel').addEventListener('input',e=>{const input=e.target.closest('[data-load]');if(!input||!state.plan)return;const item=state.plan.exercises[Number(input.dataset.load)];if(!item)return;const val=input.value.trim();item.load=val===''?'':number(val,0,20,'');save();});
+    $('training-panel').addEventListener('click',e=>{let swapButton=e.target.closest('[data-swap]');if(swapButton){swap(Number(swapButton.dataset.swap));return;}if(e.target.closest('#toggle-log')){state.plan.started=!state.plan.started;state._changes.plan=Date.now();save();renderToday();return;}if(e.target.closest('#save-session'))finishSession();});
+    $('training-panel').addEventListener('change',e=>{let cb=e.target.closest('[data-exercise]');if(!cb||!state.plan)return;let item=state.plan.exercises[Number(cb.dataset.exercise)];if(item)item.done=cb.checked;state._changes.plan=Date.now();save();renderToday();});
+    $('training-panel').addEventListener('input',e=>{const input=e.target.closest('[data-load]');if(!input||!state.plan)return;const item=state.plan.exercises[Number(input.dataset.load)];if(!item)return;const val=input.value.trim();item.load=val===''?'':number(val,0,20,'');state._changes.plan=Date.now();save();});
     $('plan-mode').addEventListener('change',()=>{});
-    $('regenerate').addEventListener('click',()=>{if(isRest()){showGate();return;}if(state.plan?.exercises?.some(e=>e.done)&&!confirm('Replace today’s partially completed plan?'))return;state.profile.equipment=$('plan-equipment').value;state.plan=makePlan($('plan-mode').value);save();renderAll();navigate('today');});
+    $('regenerate').addEventListener('click',()=>{if(isRest()){showGate();return;}if(state.plan?.exercises?.some(e=>e.done)&&!confirm('Replace today’s partially completed plan?'))return;state.profile.equipment=$('plan-equipment').value;state.plan=makePlan($('plan-mode').value);state._changes.profile=Date.now();state._changes.plan=Date.now();save();renderAll();navigate('today');});
     $('type-filters').addEventListener('click',e=>{let el=e.target.closest('[data-type]');if(el){classType=el.dataset.type;renderVideos();}});
     $('video-duration').addEventListener('change',renderVideos);
     [$('video-grid'),$('suggested-videos')].forEach(box=>box.addEventListener('click',e=>{
@@ -358,14 +511,22 @@
     $('favorite-instructors').addEventListener('click',e=>{const button=e.target.closest('[data-remove-favorite]');if(button){const name=state.favoriteInstructors[Number(button.dataset.removeFavorite)];if(name)toggleFavorite(name);}});
 
     $$('[data-period]').forEach(b=>b.addEventListener('click',()=>{period=b.dataset.period;renderReviews();}));
-    $('goal-form').addEventListener('submit',e=>{e.preventDefault();let sessions=Number($('goal-sessions').value),min=Number($('goal-minutes').value);if(!Number.isInteger(sessions)||sessions<1||sessions>60||!Number.isInteger(min)||min<10||min>6000){$('goal-feedback').textContent='Please enter valid goals.';return;}state.goals[period]={sessions,minutes:min};save();renderReviews();$('goal-feedback').textContent='Goals updated.';});
+    $('goal-form').addEventListener('submit',e=>{e.preventDefault();let sessions=Number($('goal-sessions').value),min=Number($('goal-minutes').value);if(!Number.isInteger(sessions)||sessions<1||sessions>60||!Number.isInteger(min)||min<10||min>6000){$('goal-feedback').textContent='Please enter valid goals.';return;}state.goals[period]={sessions,minutes:min};state._changes.goals[period]=Date.now();save();renderReviews();$('goal-feedback').textContent='Goals updated.';});
     $('review-form').addEventListener('submit',e=>{e.preventDefault();let dates=datesForPeriod(period);state.reviews[`${period}:${dates.key}`]={period,start:dates.key,energy:$('review-energy').value,recovery:$('review-recovery').value,win:$('review-win').value.trim().slice(0,600),adjust:$('review-adjust').value.trim().slice(0,600),savedAt:Date.now()};save();renderReviews();$('review-feedback').textContent='Your check-in has been saved.';});
-    $('preferences-form').addEventListener('submit',e=>{e.preventDefault();state.profile.name=$('profile-name').value.trim().slice(0,45);state.profile.equipment=$('profile-equipment').value;state.profile.level=$('profile-level').value;state.plan=null;ensurePlan();save();renderAll();if($('pref-feedback')) $('pref-feedback').textContent='Preferences saved.';});
+    $('preferences-form').addEventListener('submit',e=>{e.preventDefault();state.profile.name=$('profile-name').value.trim().slice(0,45);state.profile.equipment=$('profile-equipment').value;state.profile.level=$('profile-level').value;state.plan=null;state._changes.profile=Date.now();ensurePlan();save();renderAll();if($('pref-feedback')) $('pref-feedback').textContent='Preferences saved.';});
+    $('rating-form').addEventListener('submit',e=>{e.preventDefault();submitRating();});
+    $('rating-skip').addEventListener('click',closeRatingModal);
+    $('rating-overlay').addEventListener('click',e=>{if(e.target===$('rating-overlay'))closeRatingModal();});
+    $('session-history').addEventListener('click',e=>{const btn=e.target.closest('[data-rate-history]');if(!btn)return;const entry=state.sessions.find(s=>s.id===btn.dataset.rateHistory);if(entry?.videoId)openRatingModal({id:entry.videoId,title:entry.title,creator:entry.creator||String(entry.source||'').replace('YouTube · ',''),type:entry.type});});
+    $('cloud-auth-form').addEventListener('submit',async e=>{e.preventDefault();await cloudAuthAction();});
+    $('cloud-mode').addEventListener('change',()=>{$('cloud-submit').textContent=$('cloud-mode').value==='register'?'Create account':'Sign in';});
+    $('cloud-signout').addEventListener('click',cloudSignOut);
+    $('cloud-sync').addEventListener('click',()=>syncWithCloud(true));
     $('export-data').addEventListener('click',exportData);
     $('import-file').addEventListener('change',async e=>{await importData(e.target.files?.[0]);e.target.value='';});
-    $('delete-data').addEventListener('click',()=>{if(!confirm('Permanently delete your local workout history and check-ins? Export a backup first if you want to keep them.'))return;if(!confirm('This cannot be undone unless you have a backup. Delete?'))return;state=DEFAULT();save();renderAll();openGate();$('data-feedback').textContent='Local data cleared.';});
-    document.addEventListener('visibilitychange',()=>{if(!document.hidden){renderAll();if(!dayChoice())openGate();}});
+    $('delete-data').addEventListener('click',()=>{if(cloudUser){alert('Sign out of cloud sync before clearing local data. Your cloud account will remain available.');return;}if(!confirm('Permanently delete your local workout history and check-ins? Export a backup first if you want to keep them.'))return;if(!confirm('This cannot be undone unless you have a backup. Delete?'))return;state=DEFAULT();save();renderAll();openGate();$('data-feedback').textContent='Local data cleared.';});
+    document.addEventListener('visibilitychange',()=>{if(!document.hidden){renderAll();if(!dayChoice())openGate();if(cloudUser)syncWithCloud(false);}});
   }
-  wire();renderAll();openGate();
+  wire();renderAll();openGate();initCloud();
   if('serviceWorker'in navigator&&location.protocol.startsWith('http'))navigator.serviceWorker.register('./sw.js').catch(()=>{});
 })();

@@ -9,7 +9,7 @@
 <title>EM-Move — At-home fitness</title>
 <link href="icon.svg" rel="icon" type="image/svg+xml"/>
 <link href="manifest.webmanifest" rel="manifest"/>
-<link href="styles.css?v=17" rel="stylesheet"/>
+<link href="styles.css?v=18" rel="stylesheet"/>
 </head>
 <body>
 <div class="app" id="app">
@@ -93,7 +93,21 @@
 <section aria-label="Preferences" class="page" id="page-settings">
 <div class="page-heading"><h1>Your<br/><em>settings.</em></h1></div>
 <div class="settings-layout"><form class="paper-panel" id="preferences-form"><label for="profile-name">Name (optional)</label><input id="profile-name" maxlength="45" placeholder="First name"/><label for="profile-equipment">Equipment</label><select id="profile-equipment"><option value="all">My full home kit (mat, 5–20 lb dumbbells, bands)</option><option value="dumbbells">Mat + 5–20 lb dumbbells</option><option value="bands">Mat + resistance bands</option><option value="none">Bodyweight + yoga mat only</option></select><label for="profile-level">Experience</label><select id="profile-level"><option value="beginner">Beginner / getting back into it</option><option value="regular">Comfortable with workouts</option></select><button class="black-button full-button" type="submit">Save preferences</button><p class="inline-feedback" id="pref-feedback" role="status" aria-live="polite"></p></form>
-</div><details class="backup-disclosure" id="backup-disclosure"><summary>Data &amp; backup</summary><div class="backup-inner"><p class="backup-caption">Saved in this browser. Devices do not sync automatically.</p><button class="outline-button full-button" id="export-data" type="button">Export backup</button><label class="outline-button full-button faux-button" for="import-file">Import backup</label><input accept="application/json,.json" class="hidden-input" id="import-file" type="file"/><button class="delete-link" id="delete-data" type="button">Delete data on this device</button><p class="inline-feedback" id="data-feedback" role="status"></p></div></details>
+</div>
+<details class="backup-disclosure sync-disclosure" id="sync-disclosure" open><summary>Account &amp; sync</summary><div class="backup-inner">
+<div id="cloud-status" class="sync-status" role="status" aria-live="polite">Checking cloud connection…</div>
+<div id="cloud-login-area">
+<form id="cloud-auth-form" class="sync-form">
+<label for="cloud-mode">Account</label><select id="cloud-mode"><option value="login">Sign in</option><option value="register">Create account</option></select>
+<label for="cloud-email">Email</label><input type="email" id="cloud-email" required autocomplete="email" placeholder="Email address" />
+<label for="cloud-password">Password</label><input type="password" id="cloud-password" required autocomplete="current-password" minlength="6" placeholder="Password" />
+<button type="submit" class="black-button full-button" id="cloud-submit" disabled>Sign in</button>
+</form>
+</div>
+<div id="cloud-signed-in" class="hidden"><p class="signed-in-name" id="cloud-account-name"></p><div class="sync-buttons"><button type="button" class="black-button" id="cloud-sync">Sync now</button><button type="button" class="outline-button" id="cloud-signout">Sign out</button></div></div>
+<p id="cloud-feedback" class="inline-feedback" role="status" aria-live="polite"></p>
+</div></details>
+<details class="backup-disclosure" id="backup-disclosure"><summary>Data &amp; backup</summary><div class="backup-inner"><p class="backup-caption">Your workouts stay on this device. Cloud sync is optional.</p><button class="outline-button full-button" id="export-data" type="button">Export backup</button><label class="outline-button full-button faux-button" for="import-file">Import backup</label><input accept="application/json,.json" class="hidden-input" id="import-file" type="file"/><button class="delete-link" id="delete-data" type="button">Delete data on this device</button><p class="inline-feedback" id="data-feedback" role="status"></p></div></details>
 </section>
 </main>
 <nav aria-label="Mobile navigation" class="mobile-nav"><button class="mobile-tab active" data-view="today" type="button">Today</button><button class="mobile-tab" data-view="plan" type="button">Plan</button><button class="mobile-tab" data-view="classes" type="button">Classes</button><button class="mobile-tab" data-view="reviews" type="button">Check-ins</button><button class="mobile-tab" data-view="settings" type="button">More</button></nav>
@@ -109,6 +123,25 @@
     <div class="player-bottom"><span>Video by its original YouTube creator.</span><a id="player-youtube-link" href="https://www.youtube.com/" target="_blank" rel="noopener noreferrer">Open on YouTube</a></div>
   </div>
 </div>
-<script src="exercises.js?v=17"></script><script src="app.js?v=17"></script>
+<div class="player-backdrop hidden" id="rating-overlay" role="dialog" aria-modal="true" aria-hidden="true" aria-labelledby="rating-dialog-heading">
+  <form id="rating-form" class="rating-shell">
+    <span class="tiny-label">WORKOUT COMPLETE</span>
+    <h2 id="rating-dialog-heading">How was that class?</h2>
+    <p id="rating-title" class="rating-class-name"></p>
+    <label for="rating-choice">Your rating</label>
+    <select id="rating-choice" required>
+      <option value="">Choose a rating</option>
+      <option value="5">★★★★★ · Loved it</option>
+      <option value="4">★★★★☆ · Really liked it</option>
+      <option value="3">★★★☆☆ · It was okay</option>
+      <option value="2">★★☆☆☆ · Not for me</option>
+      <option value="1">★☆☆☆☆ · Wouldn't repeat</option>
+    </select>
+    <div class="rating-actions"><button type="submit" class="black-button">Save rating</button><button type="button" class="outline-button" id="rating-skip">Not now</button></div>
+    <p class="inline-feedback" id="rating-feedback" role="status"></p>
+  </form>
+</div>
+<script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
+<script defer src="exercises.js?v=18"></script><script defer src="app.js?v=18"></script>
 </body>
 </html>

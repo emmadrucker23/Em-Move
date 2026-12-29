@@ -1,4 +1,4 @@
-const CACHE='em-move-v17-in-app';
+const CACHE='em-move-v18-ratings-sync';
 const FILES=['./','./index.html','./styles.css','./app.js','./exercises.js','./manifest.webmanifest','./icon.svg','./icon-192.png','./icon-512.png'];
 self.addEventListener('install',event=>{
   event.waitUntil(caches.open(CACHE).then(cache=>cache.addAll(FILES)));
