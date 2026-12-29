@@ -1,4 +1,4 @@
-/* EM-Move v18 · class ratings and optional secure cloud sync. */
+/* EM-Move v21 · reliable YouTube instructor discovery, channel favorites and recommendations. */
 (() => {
   'use strict';
   const KEY='minute-mat-v1', PACE_KEY='pace-strength-v1', LEGACY_KEY='setrhythm-v1', EARLIER_KEY='emma-method-v3', PREVIOUS_KEY='form-lifelong-v2', OLD_KEY='the-long-game-v1';
@@ -23,7 +23,7 @@
     {"id":"alvaQZjxY_Y","title":"10 Min Upper Body — No Equipment","creator":"MadFit","minutes":10,"type":"posture","gear":"none","level":"all","patterns":["pull","push"],"desc":"Short bodyweight upper-body session with back and shoulder work."},
     {"id":"tf685ggJv9k","title":"20 Min Back & Biceps — Dumbbells","creator":"Caroline Girvan","minutes":20,"type":"posture","gear":"dumbbells","level":"regular","patterns":["pull"],"desc":"An optional more challenging strength class; use manageable loads and modifications."}
   ];
-  const DEFAULT=()=>({version:4,profile:{name:'',equipment:'all',level:'beginner'},dayChoices:{},sessions:[],plan:null,goals:{week:{sessions:2,minutes:50},biweek:{sessions:4,minutes:100},month:{sessions:8,minutes:200}},reviews:{},favoriteInstructors:[],favoriteChanges:{},ratings:{},_changes:{profile:0,plan:0,goals:{week:0,biweek:0,month:0}}});
+  const DEFAULT=()=>({version:4,profile:{name:'',equipment:'all',level:'beginner'},dayChoices:{},sessions:[],plan:null,goals:{week:{sessions:2,minutes:50},biweek:{sessions:4,minutes:100},month:{sessions:8,minutes:200}},reviews:{},favoriteInstructors:[],favoriteChanges:{},favoriteChannels:[],channelChanges:{},ratings:{},_changes:{profile:0,plan:0,goals:{week:0,biweek:0,month:0}}});
   const escapeHTML=(v='')=>String(v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const number=(v,lo,hi,fallback)=>{let n=Number(v);return Number.isFinite(n)&&n>=lo&&n<=hi?n:fallback;};
   function localDate(d=new Date()){return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');}
@@ -50,6 +50,16 @@
     }
     for(const name of d.favoriteInstructors){const k=name.toLowerCase();if(!d.favoriteChanges[k])d.favoriteChanges[k]={name,active:true,updatedAt:1};}
     d.favoriteInstructors=Object.values(d.favoriteChanges).filter(v=>v.active).sort((a,b)=>b.updatedAt-a.updatedAt).slice(0,24).map(v=>v.name);
+    d.channelChanges={};
+    for(const [key,v] of Object.entries(raw.channelChanges||{})){
+      if(!/^UC[\w-]{22}$/.test(key)||!v||typeof v.name!=='string')continue;
+      d.channelChanges[key]={id:key,name:v.name.trim().slice(0,65),active:Boolean(v.active),updatedAt:number(v.updatedAt,0,9e15,0)};
+    }
+    for(const channel of Array.isArray(raw.favoriteChannels)?raw.favoriteChannels:[]){
+      if(!channel||!/^UC[\w-]{22}$/.test(channel.id||'')||typeof channel.name!=='string')continue;
+      if(!d.channelChanges[channel.id])d.channelChanges[channel.id]={id:channel.id,name:channel.name.trim().slice(0,65),active:true,updatedAt:1};
+    }
+    d.favoriteChannels=Object.values(d.channelChanges).filter(v=>v.active&&d.favoriteInstructors.some(n=>sameCreator(n,v.name))).sort((a,b)=>b.updatedAt-a.updatedAt).slice(0,24).map(v=>({id:v.id,name:v.name}));
     d.ratings={};
     for(const [id,r] of Object.entries(raw.ratings||{})){
       if(!/^[\w-]{11}$/.test(id)||!r||!Number.isInteger(Number(r.score))||Number(r.score)<1||Number(r.score)>5)continue;
@@ -67,7 +77,10 @@
   }
   let old=readStorage(OLD_KEY), previous=readStorage(PACE_KEY)||readStorage(LEGACY_KEY)||readStorage(EARLIER_KEY)||readStorage(PREVIOUS_KEY), state=sanitize(readStorage(KEY)||previous||(old?.sessions&&old?.profile?migrateOld(old):null));
   function save(onlyLocal=false){try{localStorage.setItem(KEY,JSON.stringify(state));}catch(err){console.warn('Storage failed',err);let el=$('data-feedback');if(el)el.textContent='Browser storage is unavailable. Export your data before closing.';}if(!onlyLocal)queueCloudSync();}
-  let view='today', period='week', classType='all', classQuery='', liveVideos=[], searchMode='curated', searching=false, searchFeedback='', searchSerial=0, lastPlayerFocus=null;
+  let view='today', period='week', classType='all', classQuery='', liveVideos=[], favoriteVideos=[], searchMode='curated', searching=false, searchFeedback='', searchSerial=0, lastPlayerFocus=null;
+  const FAVORITE_VIDEO_CACHE='em-move-instructor-class-cache-v1';
+  let channelSearchSerial=0, favoriteFetchStarted=new Set();
+
   let cloudClient=null, cloudUser=null, cloudConfigured=false, cloudRevision=null, cloudBusy=false, cloudQueued=false, cloudTimeout=null;
   let cloudStatus='Not connected';
   let ratingTarget=null;
@@ -153,13 +166,95 @@
     const done=plan.exercises.filter(e=>e.done).length; const rounds=plan.mode==='strength'?(plan.minutes>=40?3:2):plan.mode==='posture'?2:1;
     return `<div class="training-intro"><div><strong>${plan.mode==='strength'?'Strength foundations':plan.mode==='posture'?'Back & posture':plan.mode==='cardio'?'Cardio & movement':'Mobility & recovery'}</strong><p>${rounds} ${rounds===1?'round':'rounds'} · Controlled reps · Rest as needed</p></div><span class="fine">${done} / ${plan.exercises.length} complete</span></div><div class="training-steps">${plan.exercises.map((e,i)=>`<div class="exercise-row"><span class="exercise-number">${String(i+1).padStart(2,'0')}</span><div class="exercise-main"><strong>${escapeHTML(e.name)}</strong><p class="exercise-dose">${escapeHTML(e.dose)} · ${escapeHTML(TYPES[e.type])}</p><p>${escapeHTML(e.cue)}</p>${e.gear==='dumbbells'?`<label class="load-label">Dumbbell used (lb, optional) <input aria-label="Weight used for ${escapeHTML(e.name)}" data-load="${i}" type="number" min="0" max="20" step="0.5" placeholder="5–20" value="${e.load??''}"></label>`:''}<label class="done-label"><input type="checkbox" data-exercise="${i}" ${e.done?'checked':''}> Completed</label></div><button type="button" class="exercise-swap" data-swap="${i}" ${e.done?'disabled':''}>Swap</button></div>`).join('')}</div><div class="training-footer"><button type="button" class="black-button" id="toggle-log">${plan.started?'Hide log form':'Finish & log session'} <span aria-hidden="true"></span></button></div><div class="log-form ${plan.started?'':'hidden'}" id="finish-form"><label>MINUTES COMPLETED<input type="number" id="logged-minutes" min="1" max="180" value="${plan.minutes}"></label><label>EFFORT<select id="logged-effort"><option value="steady">Steady</option><option value="easy">Easy</option><option value="challenging">Challenging</option></select></label><button type="button" id="save-session" class="black-button">Save session</button><p class="inline-feedback" id="log-feedback" role="status"></p></div>`;
   }
-  function sameCreator(a,b){return String(a||'').trim().toLowerCase()===String(b||'').trim().toLowerCase();}
-  function isFavorite(name){return state.favoriteInstructors.some(x=>sameCreator(x,name));}
-  function toggleFavorite(name){name=String(name||'').trim().slice(0,65);if(!name)return;const active=!isFavorite(name);state.favoriteChanges[name.toLowerCase()]={name,active,updatedAt:Date.now()};state.favoriteInstructors=Object.values(state.favoriteChanges).filter(v=>v.active).sort((a,b)=>b.updatedAt-a.updatedAt).slice(0,24).map(v=>v.name);save();renderVideos();renderSuggestions();}
-  function renderFavorites(){
-    $('favorite-instructors').innerHTML=state.favoriteInstructors.length?state.favoriteInstructors.map((name,i)=>`<span class="favorite-chip">${escapeHTML(name)} <button type="button" data-remove-favorite="${i}" aria-label="Remove ${escapeHTML(name)} from favorites">×</button></span>`).join(''):'<span class="favorites-empty">Star an instructor on any class, or add one here.</span>';
+  function creatorKey(name){return String(name||'').normalize('NFKD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]/g,'');}
+  function sameCreator(a,b){return creatorKey(a)===creatorKey(b);}
+  function channelFor(name){return state.favoriteChannels.find(c=>sameCreator(c.name,name));}
+  function isFavorite(name,id){return Boolean((id&&state.favoriteChannels.some(c=>c.id===id))||state.favoriteInstructors.some(x=>sameCreator(x,name)));}
+  function toggleFavorite(name,id){
+    name=String(name||'').trim().slice(0,65);if(!name)return;
+    id=/^UC[\w-]{22}$/.test(id||'')?id:null;
+    const existing=state.favoriteInstructors.find(n=>sameCreator(n,name));
+    const active=!isFavorite(name,id),now=Date.now();
+    // Reuse the established name to avoid duplicate chips across YouTube capitalization changes.
+    if(existing&&existing.toLowerCase()!==name.toLowerCase())state.favoriteChanges[existing.toLowerCase()]={name:existing,active:false,updatedAt:now};
+    state.favoriteChanges[name.toLowerCase()]={name,active,updatedAt:now};
+    if(id)state.channelChanges[id]={id,name,active,updatedAt:now};
+    if(!active){for(const [key,v] of Object.entries(state.channelChanges))if((id&&key===id)||sameCreator(v.name,name))state.channelChanges[key]={...v,active:false,updatedAt:now};}
+    rebuildFavorites();save();renderVideos();renderSuggestions();maybeRefreshFavoriteVideos();
   }
-  function preferredScore(v){return isFavorite(v.creator)?55:0;}
+  function rebuildFavorites(){
+    state.favoriteInstructors=Object.values(state.favoriteChanges).filter(v=>v.active).sort((a,b)=>b.updatedAt-a.updatedAt).slice(0,24).map(v=>v.name);
+    state.favoriteChannels=Object.values(state.channelChanges).filter(v=>v.active&&state.favoriteInstructors.some(n=>sameCreator(n,v.name))).sort((a,b)=>b.updatedAt-a.updatedAt).slice(0,24).map(v=>({id:v.id,name:v.name}));
+  }
+  function favoriteChannel(name,id){
+    name=String(name||'').trim().slice(0,65);
+    if(!/^UC[\w-]{22}$/.test(id||'')||!name)return;
+    const now=Date.now();
+    // Replace a name-only favorite when the user chooses the actual YouTube channel.
+    const old=state.favoriteInstructors.find(n=>sameCreator(n,name));
+    if(old&&old.toLowerCase()!==name.toLowerCase())state.favoriteChanges[old.toLowerCase()]={name:old,active:false,updatedAt:now};
+    state.favoriteChanges[name.toLowerCase()]={name,active:true,updatedAt:now};
+    state.channelChanges[id]={id,name,active:true,updatedAt:now};
+    rebuildFavorites();save();renderVideos();renderSuggestions();maybeRefreshFavoriteVideos();
+  }
+  function renderFavorites(){
+    $('favorite-instructors').innerHTML=state.favoriteInstructors.length?state.favoriteInstructors.map((name,i)=>`<span class="favorite-chip"><button type="button" class="favorite-browse" data-browse-favorite="${i}" aria-label="Show workouts from ${escapeHTML(name)}">${escapeHTML(name)}</button><button type="button" data-remove-favorite="${i}" aria-label="Remove ${escapeHTML(name)} from favorites">×</button></span>`).join(''):'<span class="favorites-empty">Find an instructor below, or favorite one from a class.</span>';
+  }
+  function preferredScore(v){return isFavorite(v.creator,v.channelId)?75:0;}
+  function getFavoriteCache(){try{return JSON.parse(localStorage.getItem(FAVORITE_VIDEO_CACHE))||{};}catch{return {};}}
+  function refreshFavoriteCacheView(){
+    const ids=new Set(state.favoriteChannels.map(c=>c.id)),cache=getFavoriteCache();
+    const items=Object.entries(cache).filter(([id,v])=>ids.has(id)&&Array.isArray(v?.videos)).flatMap(([id,v])=>v.videos).filter(v=>/^[\w-]{11}$/.test(v.id||''));
+    favoriteVideos=[...new Map(items.map(v=>[v.id,v])).values()].slice(0,50);
+  }
+  function maybeRefreshFavoriteVideos(){
+    refreshFavoriteCacheView();
+    const cache=getFavoriteCache(),now=Date.now();
+    // Fetch only two channels automatically to stay gentle on the user's YouTube quota.
+    for(const c of state.favoriteChannels.slice(0,2)){
+      if(favoriteFetchStarted.has(c.id)||now-(cache[c.id]?.updatedAt||0)<24*3600*1000)continue;
+      favoriteFetchStarted.add(c.id);
+      fetch('/.netlify/functions/search-classes?channelId='+encodeURIComponent(c.id),{cache:'no-store'})
+        .then(r=>r.ok?r.json():Promise.reject(Error('unavailable')))
+        .then(data=>{if(!Array.isArray(data.videos))return;const next=getFavoriteCache();next[c.id]={updatedAt:Date.now(),videos:data.videos.slice(0,25)};localStorage.setItem(FAVORITE_VIDEO_CACHE,JSON.stringify(next));refreshFavoriteCacheView();renderSuggestions();})
+        .catch(()=>{});
+    }
+  }
+  function displayChannelCandidates(channels){
+    $('instructor-results').innerHTML=channels.length?channels.map((c,i)=>`<div class="instructor-result"><span>${escapeHTML(c.name)}</span><button type="button" data-select-channel="${i}">Favorite channel</button></div>`).join(''):'<p class="favorites-empty">No matching YouTube channels. Try a more specific instructor name.</p>';
+    candidateChannels=channels;
+  }
+  let candidateChannels=[];
+  async function findInstructorChannels(input){
+    const q=String(input||'').trim().slice(0,65),serial=++channelSearchSerial;
+    if(q.length<2){$('instructor-search-status').textContent='Enter an instructor name.';return;}
+    $('instructor-search-status').textContent='Searching YouTube channels…';$('instructor-results').replaceChildren();candidateChannels=[];
+    $('find-instructor-submit').disabled=true;
+    try{
+      const res=await fetch('/.netlify/functions/search-classes?mode=channels&q='+encodeURIComponent(q),{cache:'no-store'});
+      const data=await res.json();
+      if(!res.ok)throw Error(data.error||'Search unavailable');
+      if(serial!==channelSearchSerial)return;
+      displayChannelCandidates((data.channels||[]).filter(c=>/^UC[\w-]{22}$/.test(c.id||'')&&typeof c.name==='string').slice(0,8));
+      $('instructor-search-status').textContent='Choose the correct YouTube channel.';
+    }catch(e){if(serial===channelSearchSerial)$('instructor-search-status').textContent=e.message==='quota_exceeded'?'YouTube search quota reached. Try again later.':'Couldn’t find channels right now. Try again shortly.';}
+    finally{if(serial===channelSearchSerial)$('find-instructor-submit').disabled=false;}
+  }
+  async function browseInstructor(name,id){
+    const channel=id||channelFor(name)?.id;
+    if(!channel){$('add-instructor').value=name;navigate('classes');await findInstructorChannels(name);return;}
+    navigate('classes');classQuery='';classType='all';$('class-query').value='';$('video-duration').value='all';
+    const serial=++searchSerial;
+    $('class-search-status').textContent='Loading workouts from '+name+'…';searching=true;renderVideoSearchResults();
+    try{
+      const res=await fetch('/.netlify/functions/search-classes?channelId='+encodeURIComponent(channel),{cache:'no-store'});
+      const data=await res.json();if(!res.ok)throw Error(data.error||'unavailable');
+      if(serial!==searchSerial)return;
+      liveVideos=Array.isArray(data.videos)?data.videos:[];searchMode='live';
+      searchFeedback=liveVideos.length?'Showing workouts from '+name+'.':'No compatible at-home workouts found on this channel.';
+    }catch(e){if(serial!==searchSerial)return;searchMode='curated';liveVideos=[];searchFeedback='Could not load this instructor’s workouts. Try again.';}
+    finally{if(serial===searchSerial){searching=false;renderVideoSearchResults();renderSuggestions();}}
+  }
   function ratingBoost(v){
     const own=state.ratings[v.id];let bonus=own?(own.score-3)*22:0;
     const others=Object.values(state.ratings).filter(r=>r.score>=4||r.score<=2);
@@ -191,7 +286,7 @@
   function renderSuggestions(){
     const mins=dayChoice()?.minutes||20,gear=state.profile.equipment,covered=currentCoverage();
     const wanted=FOUNDATION.filter(p=>!covered.has(p));
-    const videos=[...VIDEO_LIBRARY,...liveVideos.filter(v=>!VIDEO_LIBRARY.some(x=>x.id===v.id))];
+    const videos=[...new Map([...VIDEO_LIBRARY,...favoriteVideos,...liveVideos].map(v=>[v.id,v])).values()];
     const ordered=videos.filter(v=>scoreSuggested(v,mins,gear,wanted)>-Infinity).sort((a,b)=>scoreSuggested(b,mins,gear,wanted)-scoreSuggested(a,mins,gear,wanted));
     const picks=[];
     // Keep suggestions varied rather than allowing a favorite creator to fill every slot.
@@ -200,14 +295,14 @@
     $('suggested-videos').innerHTML=picks.map(renderVideo).join('');
   }
   function renderVideo(v){
-    const fav=isFavorite(v.creator), validId=/^[\w-]{11}$/.test(v.id);
+    const fav=isFavorite(v.creator,v.channelId), validId=/^[\w-]{11}$/.test(v.id);
     if(!validId)return '';
     const views=Number(v.views)||0;
     const viewsLabel=views>=1e6?`${(views/1e6).toFixed(views>=1e7?0:1).replace(/\.0$/,'')}M views`:views>=1000?`${(views/1000).toFixed(views>=1e5?0:1).replace(/\.0$/,'')}K views`:'';
-    return `<article class="video-card"><div class="video-image"><button type="button" class="video-cover" data-play-video="${v.id}" aria-label="Play ${escapeHTML(v.title)} inside EM-Move"><img loading="lazy" src="https://i.ytimg.com/vi/${v.id}/hqdefault.jpg" alt="" referrerpolicy="no-referrer"><span class="video-play" aria-hidden="true">▶</span></button><span class="video-length">${v.minutes} MIN</span></div><div class="video-info"><div class="creator-row"><span class="eyebrow">${escapeHTML(v.type.toUpperCase())} / ${escapeHTML(v.creator.toUpperCase())}</span><button type="button" class="favorite-toggle ${fav?'is-favorite':''}" aria-pressed="${fav}" aria-label="${fav?'Remove':'Add'} ${escapeHTML(v.creator)} ${fav?'from':'to'} favorite instructors" data-favorite-creator="${escapeHTML(v.creator)}">${fav?'★ Favorite':'☆ Favorite'}</button></div><h3>${escapeHTML(v.title)}</h3>${state.ratings[v.id]?`<p class="rated-class">${'★'.repeat(state.ratings[v.id].score)}${'☆'.repeat(5-state.ratings[v.id].score)} <span>Your rating</span></p>`:''}${viewsLabel?`<p class="video-popularity">${viewsLabel}</p>`:''}<div class="video-links"><button type="button" class="watch-in-app" data-play-video="${v.id}">Watch class</button><button type="button" data-log-video="${v.id}">Log class</button></div></div></article>`;
+    return `<article class="video-card"><div class="video-image"><button type="button" class="video-cover" data-play-video="${v.id}" aria-label="Play ${escapeHTML(v.title)} inside EM-Move"><img loading="lazy" src="https://i.ytimg.com/vi/${v.id}/hqdefault.jpg" alt="" referrerpolicy="no-referrer"><span class="video-play" aria-hidden="true">▶</span></button><span class="video-length">${v.minutes} MIN</span></div><div class="video-info"><div class="creator-row"><span class="eyebrow">${escapeHTML(v.type.toUpperCase())} / ${escapeHTML(v.creator.toUpperCase())}</span><button type="button" class="favorite-toggle ${fav?'is-favorite':''}" aria-pressed="${fav}" aria-label="${fav?'Remove':'Add'} ${escapeHTML(v.creator)} ${fav?'from':'to'} favorite instructors" data-favorite-creator="${escapeHTML(v.creator)}" data-favorite-channel="${escapeHTML(v.channelId||'')}">${fav?'★ Favorite':'☆ Favorite'}</button></div><h3>${escapeHTML(v.title)}</h3>${state.ratings[v.id]?`<p class="rated-class">${'★'.repeat(state.ratings[v.id].score)}${'☆'.repeat(5-state.ratings[v.id].score)} <span>Your rating</span></p>`:''}${viewsLabel?`<p class="video-popularity">${viewsLabel}</p>`:''}<div class="video-links"><button type="button" class="watch-in-app" data-play-video="${v.id}">Watch class</button><button type="button" data-log-video="${v.id}">Log class</button></div></div></article>`;
   }
   function openVideoPlayer(id){
-    const v=[...liveVideos,...VIDEO_LIBRARY].find(x=>x.id===id);
+    const v=[...liveVideos,...favoriteVideos,...VIDEO_LIBRARY].find(x=>x.id===id);
     if(!v||!(/^[\w-]{11}$/).test(v.id))return;
     lastPlayerFocus=document.activeElement;
     $('player-title').textContent=v.title;
@@ -245,7 +340,7 @@
     const equipmentNone=/no equipment|bodyweight|mat only|without weights/.test(t);
     const wantsBands=/\bbands?\b/.test(t);
     const wantsDumbbells=/dumbbell|weights|weighted/.test(t);
-    const favoriteMention=state.favoriteInstructors.find(name=>t.includes(name.toLowerCase()));
+    const favoriteMention=state.favoriteInstructors.find(name=>creatorKey(t).includes(creatorKey(name)));
     return {minutes,type,beginner,lowImpact,equipmentNone,wantsBands,wantsDumbbells,favoriteMention};
   }
   function scoreSearch(v,q,opts){
@@ -269,7 +364,7 @@
   }
   function rankClassLibrary(){
     const duration=$('video-duration').value,opts=parseSearch(classQuery);
-    let all=(searchMode==='live'&&liveVideos.length?liveVideos:VIDEO_LIBRARY);
+    let all=(searchMode==='live'?liveVideos:[...new Map([...VIDEO_LIBRARY,...favoriteVideos].map(v=>[v.id,v])).values()]);
     let videos=all.filter(v=>classType==='all'||v.type===classType)
       .filter(v=>duration==='all'||(duration==='40'?v.minutes>=40:v.minutes===Number(duration)))
       .map(v=>({v,score:classQuery?scoreSearch(v,classQuery,opts):100+preferredScore(v)+ratingBoost(v)-(dayChoice()?.minutes?Math.abs(v.minutes-dayChoice().minutes):0)}))
@@ -303,7 +398,9 @@
     try{
       const controller=new AbortController();
       timer=setTimeout(()=>controller.abort(),13000);
-      const response=await fetch('/.netlify/functions/search-classes?q='+encodeURIComponent(q),{signal:controller.signal,headers:{'Accept':'application/json'},cache:'no-store'});
+      const favoriteName=opts.favoriteMention,selectedChannel=favoriteName?channelFor(favoriteName):null;
+      const url='/.netlify/functions/search-classes?q='+encodeURIComponent(selectedChannel?q.replace(new RegExp(favoriteName.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'),'ig'),'').trim()||'workout':q)+(selectedChannel?'&channelId='+encodeURIComponent(selectedChannel.id):'');
+      const response=await fetch(url,{signal:controller.signal,headers:{'Accept':'application/json'},cache:'no-store'});
       const data=await response.json().catch(()=>({}));
       if(!response.ok)throw new Error(data.error||'unavailable');
       if(!Array.isArray(data.videos))throw new Error('invalid_response');
@@ -348,8 +445,8 @@
     $('session-history').innerHTML=[...state.sessions].sort((a,b)=>(b.created||0)-(a.created||0)).slice(0,40).map(s=>`<div class="history-row"><div><strong>${escapeHTML(String(s.title||'Workout'))}</strong><p>${number(s.minutes,1,180,20)} min · ${escapeHTML(String(s.source||'Workout'))} · ${s.patterns?.map(p=>escapeHTML(TYPES[p]||'')).join(', ')||'Movement session'}</p>${s.videoId?`<button type="button" class="history-rate" data-rate-history="${escapeHTML(s.id)}">${state.ratings[s.videoId]?'★ '+state.ratings[s.videoId].score+'/5 · Edit rating':'☆ Rate this class'}</button>`:''}</div><time>${escapeHTML(s.date)}</time></div>`).join('')||'<div class="empty-list">No workouts logged yet. Your training history starts with one session.</div>';
   }
   function renderSettings(){$('profile-name').value=state.profile.name;$('profile-equipment').value=state.profile.equipment;$('profile-level').value=state.profile.level;}
-  function renderAll(){renderToday();renderPlan();renderVideos();renderReviews();renderSettings();}
-  function logVideo(id){let v=[...VIDEO_LIBRARY,...liveVideos].find(x=>x.id===id);if(!v)return;const mins=v.minutes;if(!confirm(`Log ${v.title} as completed today (${mins} minutes)? Only log a class after you’ve done it.`))return;
+  function renderAll(){renderToday();renderPlan();renderVideos();renderReviews();renderSettings();maybeRefreshFavoriteVideos();}
+  function logVideo(id){let v=[...VIDEO_LIBRARY,...favoriteVideos,...liveVideos].find(x=>x.id===id);if(!v)return;const mins=v.minutes;if(!confirm(`Log ${v.title} as completed today (${mins} minutes)? Only log a class after you’ve done it.`))return;
     state.sessions.push({id:'s'+Date.now()+'-'+Math.random().toString(36).slice(2,7),created:Date.now(),date:today(),title:v.title,videoId:v.id,creator:v.creator,minutes:mins,patterns:v.patterns,source:'YouTube · '+v.creator,type:v.type});state.plan=null;state._changes.plan=Date.now();ensurePlan();save();renderAll();navigate('reviews');openRatingModal(v);}
   function swap(index){const pl=state.plan;if(!pl?.exercises?.[index]||pl.exercises[index].done)return;const prev=pl.exercises[index],used=new Set(pl.exercises.filter((_,i)=>i!==index).map(e=>e.id));const alternatives=EXERCISES.filter(e=>e.type===prev.type&&gearAllows(e,pl.gear)&&(pl.level==='regular'||e.level==='all')&&!used.has(e.id)&&e.id!==prev.id);if(!alternatives.length){alert('No other exercise is available for this movement with your current equipment.');return;}const next=alternatives[hash(Date.now()+index)%alternatives.length];pl.exercises[index]={...next,done:false};state._changes.plan=Date.now();save();renderToday();}
   function finishSession(){let pl=state.plan;if(!pl)return;let completed=pl.exercises.filter(e=>e.done);if(!completed.length){$('log-feedback').textContent='Check off at least one movement you completed before saving.';return;}let minutes=Number($('logged-minutes').value);if(!Number.isInteger(minutes)||minutes<1||minutes>180){$('log-feedback').textContent='Enter an actual session length between 1 and 180 minutes.';return;}
@@ -384,6 +481,8 @@
     m.ratings={...a.ratings};for(const [k,v] of Object.entries(b.ratings))if(!m.ratings[k]||v.updatedAt>=m.ratings[k].updatedAt)m.ratings[k]=v;
     m.favoriteChanges={...a.favoriteChanges};for(const [k,v] of Object.entries(b.favoriteChanges))if(!m.favoriteChanges[k]||v.updatedAt>=m.favoriteChanges[k].updatedAt)m.favoriteChanges[k]=v;
     m.favoriteInstructors=Object.values(m.favoriteChanges).filter(v=>v.active).sort((x,y)=>y.updatedAt-x.updatedAt).slice(0,24).map(v=>v.name);
+    m.channelChanges={...a.channelChanges};for(const [k,v] of Object.entries(b.channelChanges))if(!m.channelChanges[k]||v.updatedAt>=m.channelChanges[k].updatedAt)m.channelChanges[k]=v;
+    m.favoriteChannels=Object.values(m.channelChanges).filter(v=>v.active&&m.favoriteInstructors.some(n=>sameCreator(n,v.name))).sort((x,y)=>y.updatedAt-x.updatedAt).slice(0,24).map(v=>({id:v.id,name:v.name}));
     return sanitize(m);
   }
   function queueCloudSync(){if(!cloudUser||!cloudConfigured)return;clearTimeout(cloudTimeout);cloudTimeout=setTimeout(()=>syncWithCloud(false),1400);setCloudStatus('Saving locally · Cloud sync pending');}
@@ -497,7 +596,7 @@
     $('type-filters').addEventListener('click',e=>{let el=e.target.closest('[data-type]');if(el){classType=el.dataset.type;renderVideos();}});
     $('video-duration').addEventListener('change',renderVideos);
     [$('video-grid'),$('suggested-videos')].forEach(box=>box.addEventListener('click',e=>{
-      const favorite=e.target.closest('[data-favorite-creator]');if(favorite){toggleFavorite(favorite.dataset.favoriteCreator);return;}
+      const favorite=e.target.closest('[data-favorite-creator]');if(favorite){toggleFavorite(favorite.dataset.favoriteCreator,favorite.dataset.favoriteChannel);return;}
       const play=e.target.closest('[data-play-video]');if(play){openVideoPlayer(play.dataset.playVideo);return;}
       const el=e.target.closest('[data-log-video]');if(el)logVideo(el.dataset.logVideo);
     }));
@@ -506,8 +605,12 @@
     $('close-player').addEventListener('click',closeVideoPlayer);
     $('video-player').addEventListener('click',e=>{if(e.target===$('video-player'))closeVideoPlayer();});
     document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('video-player').classList.contains('hidden'))closeVideoPlayer();});
-    $('add-instructor-form').addEventListener('submit',e=>{e.preventDefault();const name=$('add-instructor').value.trim();if(!name)return;if(!isFavorite(name))toggleFavorite(name);$('add-instructor').value='';});
-    $('favorite-instructors').addEventListener('click',e=>{const button=e.target.closest('[data-remove-favorite]');if(button){const name=state.favoriteInstructors[Number(button.dataset.removeFavorite)];if(name)toggleFavorite(name);}});
+    $('add-instructor-form').addEventListener('submit',e=>{e.preventDefault();findInstructorChannels($('add-instructor').value);});
+    $('instructor-results').addEventListener('click',e=>{const btn=e.target.closest('[data-select-channel]');if(!btn)return;const item=candidateChannels[Number(btn.dataset.selectChannel)];if(!item)return;favoriteChannel(item.name,item.id);$('instructor-results').replaceChildren();$('instructor-search-status').textContent=item.name+' added to favorites.';$('add-instructor').value='';browseInstructor(item.name,item.id);});
+    $('favorite-instructors').addEventListener('click',e=>{
+      const remove=e.target.closest('[data-remove-favorite]');if(remove){const name=state.favoriteInstructors[Number(remove.dataset.removeFavorite)];if(name)toggleFavorite(name);return;}
+      const browse=e.target.closest('[data-browse-favorite]');if(browse){const name=state.favoriteInstructors[Number(browse.dataset.browseFavorite)];if(name)browseInstructor(name);}
+    });
 
     $$('[data-period]').forEach(b=>b.addEventListener('click',()=>{period=b.dataset.period;renderReviews();}));
     $('goal-form').addEventListener('submit',e=>{e.preventDefault();let sessions=Number($('goal-sessions').value),min=Number($('goal-minutes').value);if(!Number.isInteger(sessions)||sessions<1||sessions>60||!Number.isInteger(min)||min<10||min>6000){$('goal-feedback').textContent='Please enter valid goals.';return;}state.goals[period]={sessions,minutes:min};state._changes.goals[period]=Date.now();save();renderReviews();$('goal-feedback').textContent='Goals updated.';});

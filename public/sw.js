@@ -1,4 +1,4 @@
-const CACHE='em-move-v20-no-week-counter';
+const CACHE='em-move-v21-instructor-channels';
 const FILES=['./','./index.html','./styles.css','./app.js','./exercises.js','./manifest.webmanifest','./icon.svg','./icon-192.png','./icon-512.png'];
 self.addEventListener('install',event=>{
   event.waitUntil(caches.open(CACHE).then(cache=>cache.addAll(FILES)));

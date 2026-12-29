@@ -63,11 +63,26 @@ export default async function handler(req){
   if(!apiKey)return json({error:'not_configured'},503);
   const url=new URL(req.url);
   const q=String(url.searchParams.get('q')||'').trim().replace(/[\x00-\x1f]/g,' ').slice(0,160);
-  if(q.length<2)return json({error:'enter_a_search'},400);
-  const target=Number((q.match(/\b(\d{1,3})\s*(?:min|minute|minutes|mins)\b/i)||[])[1])||0;
-  const search=new URL('https://www.googleapis.com/youtube/v3/search');
-  Object.entries({part:'snippet',type:'video',q:queryText(q),maxResults:'35',safeSearch:'moderate',videoEmbeddable:'true',videoSyndicated:'true',key:apiKey}).forEach(([k,v])=>search.searchParams.set(k,v));
+  const mode=url.searchParams.get('mode');
+  const channelId=String(url.searchParams.get('channelId')||'');
+  if(channelId&&!/^UC[\w-]{22}$/.test(channelId))return json({error:'invalid_channel'},400);
+  if(!channelId&&q.length<2)return json({error:'enter_a_search'},400);
   try{
+    if(mode==='channels'){
+      if(q.length<2)return json({error:'enter_an_instructor'},400);
+      const channelURL=new URL('https://www.googleapis.com/youtube/v3/search');
+      Object.entries({part:'snippet',type:'channel',q,maxResults:'8',safeSearch:'moderate',key:apiKey}).forEach(([k,v])=>channelURL.searchParams.set(k,v));
+      const channelResults=await getJson(channelURL);
+      const channels=(channelResults.items||[]).map(x=>({id:x.id?.channelId,name:String(x.snippet?.channelTitle||x.snippet?.title||'').slice(0,65)}))
+        .filter(c=>/^UC[\w-]{22}$/.test(c.id||'')&&c.name);
+      return json({channels},200,true);
+    }
+    const target=Number((q.match(/\b(\d{1,3})\s*(?:min|minute|minutes|mins)\b/i)||[])[1])||0;
+    const search=new URL('https://www.googleapis.com/youtube/v3/search');
+    const params={part:'snippet',type:'video',maxResults:'35',safeSearch:'moderate',videoEmbeddable:'true',videoSyndicated:'true',key:apiKey};
+    if(channelId){params.channelId=channelId;params.order='viewCount';if(q.length>1)params.q=q;}
+    else params.q=queryText(q);
+    Object.entries(params).forEach(([k,v])=>search.searchParams.set(k,v));
     const results=await getJson(search);
     const ids=(results.items||[]).map(x=>x.id?.videoId).filter(x=>typeof x==='string'&&/^[\w-]{11}$/.test(x)).slice(0,35);
     if(!ids.length)return json({videos:[]},200,true);
@@ -81,7 +96,7 @@ export default async function handler(req){
         const seconds=durationSeconds(v.contentDetails?.duration);
         const minutes=Math.max(1,Math.round(seconds/60));
         const type=category(title);
-        return {id:v.id,title:title.slice(0,190),creator:String(v.snippet?.channelTitle||'YouTube').slice(0,100),minutes,type,gear:equipment(title),level:/advanced|intense|expert/i.test(title)?'regular':'all',patterns:patterns(type,title),desc:String(v.snippet?.description||'').slice(0,180),views:Number(v.statistics?.viewCount||0),_index:order.get(v.id)||0};
+        return {id:v.id,title:title.slice(0,190),creator:String(v.snippet?.channelTitle||'YouTube').slice(0,100),channelId:String(v.snippet?.channelId||''),minutes,type,gear:equipment(title),level:/advanced|intense|expert/i.test(title)?'regular':'all',patterns:patterns(type,title),desc:String(v.snippet?.description||'').slice(0,180),views:Number(v.statistics?.viewCount||0),_index:order.get(v.id)||0};
       }).filter(v=>v.minutes>=5&&v.minutes<=90&&relevantVideo(v.title)&&homeCompatible(v.title));
     videos.sort((a,b)=>{
       const grade=v=>{
@@ -93,7 +108,7 @@ export default async function handler(req){
       };
       return grade(b)-grade(a);
     });
-    return json({videos:videos.slice(0,24).map(({_index,...v})=>v)},200,true);
+    return json({videos:videos.slice(0,24).map(({_index,...v})=>v),channelId:channelId||undefined},200,true);
   }catch(err){
     if(err.code==='quota_exceeded')return json({error:'quota_exceeded'},429);
     return json({error:'youtube_unavailable'},502);
