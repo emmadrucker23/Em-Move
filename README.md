@@ -1,6 +1,6 @@
-# EM-Move v19 — iPhone standalone app fix
+# EM-Move v20 — cleaner Home screen
 
-This update keeps all EM-Move v18 functionality, class ratings, live YouTube search, Netlify functions, Supabase sync, and the current local workout history key. No backend credentials are placed in the project.
+This update removes the inaccurate "WEEK 02" session counter from the Home screen. It keeps all EM-Move v18 functionality, class ratings, live YouTube search, Netlify functions, Supabase sync, and the current local workout history key. No backend credentials are placed in the project.
 
 ## Install to the same Netlify site
 
@@ -11,6 +11,10 @@ This update keeps all EM-Move v18 functionality, class ratings, live YouTube sea
 5. Before deleting an older Home Screen icon, confirm your existing workouts are backed up (More → Data & backup → Export backup) and, if using cloud sync, uploaded to your account. Different Home Screen installations can have separate local storage.
 
 ## What was corrected
+
+- Removed the misleading session-based "WEEK 02" display from the Home workout card without changing weekly workout calculations or goals.
+- Updated the service-worker cache version to encourage the latest Home screen to load after deploying.
+
 
 - Explicit Apple iOS standalone display tags and Home Screen name.
 - Apple touch icon for the Home Screen.

@@ -135,7 +135,6 @@
     $('home-selected-time').textContent=dc?.minutes===0?'Rest day':dc?.minutes?`${dc.minutes} min selected`:'Choose a time';
     $$('#home-time-options [data-home-minutes]').forEach(button=>button.setAttribute('aria-pressed',String(Number(button.dataset.homeMinutes)===dc?.minutes)));
     $('focus-label').textContent=isRest()?'RECOVERY DAY':pl?.mode==='posture'?'BACK & POSTURE':pl?.mode==='recovery'?'MOBILITY & RECOVERY':pl?.mode==='cardio'?'CONDITIONING':'AT-HOME STRENGTH';
-    $('session-serial').textContent=`WEEK ${String(weekLogs().length+1).padStart(2,'0')}`;
     $('session-title').innerHTML=isRest()?'Rest<br>day.':pl?.mode==='posture'?'Back &<br>posture.':pl?.mode==='recovery'?'Mobility &<br>recovery.':pl?.mode==='cardio'?'Cardio<br>session.':'Full-body<br>strength.';
     $('session-tags').innerHTML=(isRest()?['Rest day','Come back tomorrow']:[`${dc?.minutes||20} min`,pl?.gear==='all'?'Home kit':pl?.gear==='dumbbells'?'Dumbbells':pl?.gear==='bands'?'Resistance bands':'Mat only',`${pl?.exercises.length||0} movements`]).map(t=>`<span class="feature-tag">${escapeHTML(t)}</span>`).join('');
     $('view-session').textContent=isRest()?'Change today’s time':'View session';
