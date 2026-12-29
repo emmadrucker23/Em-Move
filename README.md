@@ -1,62 +1,21 @@
-# EM-Move v18 — ratings + optional cloud sync
+# EM-Move v19 — iPhone standalone app fix
 
-This is an update for the **existing** `em-move.netlify.app` project. It preserves the black-and-ivory interface, real YouTube class search, favorites, daily time picker, home workouts, and local workout history. **Keep the existing Netlify project and same website address.** Do not upload only the `public` folder if you want the Netlify functions.
+This update keeps all EM-Move v18 functionality, class ratings, live YouTube search, Netlify functions, Supabase sync, and the current local workout history key. No backend credentials are placed in the project.
 
-## New in this release
+## Install to the same Netlify site
 
-- **Rate a class after logging it**: choose 1–5 stars or skip. You can later change a rating in **Check-ins → Training history**.
-- Recommendations consider class ratings, similar instructors and workout types, as well as your available time, home equipment, and favorite instructors. This is an on-device preference algorithm, **not a new AI model**.
-- **Optional account sync** under **More → Account & sync**: create an account, sign in on your phone and Mac, and automatically save workouts, check-ins, goals, ratings, and favorites to your own Supabase database. Local saving remains available without an account.
-- Sync merges workout logs by ID and newer ratings/check-ins to help avoid losing progress when switching devices. A revision check retries concurrent changes. **Always export a backup before the first connection**, and avoid editing on two devices at exactly the same time.
+1. In your existing GitHub EM-Move repository, upload/replace the contents of this ZIP at the **repository root** (`public/`, `netlify/`, `supabase/`, `netlify.toml`, `package.json`, `README.md`). Do not upload the ZIP itself as a single GitHub file.
+2. Commit to `main`; Netlify's connected project should deploy automatically. Verify the latest production deploy is Live.
+3. In your iPhone's **Safari**, type `https://em-move.netlify.app/` directly into the address bar (not via a link inside Chrome or another app). Tap Share, then Add to Home Screen. Enable **Open as Web App** and Add.
+4. Launch the **new** icon directly from the iPhone Home Screen. It should open without Safari/Chrome address bars or tabs.
+5. Before deleting an older Home Screen icon, confirm your existing workouts are backed up (More → Data & backup → Export backup) and, if using cloud sync, uploaded to your account. Different Home Screen installations can have separate local storage.
 
-## 1. Back up your current app
+## What was corrected
 
-On your current EM-Move website go to **More → Data & backup → Export backup**. Keep that JSON file. The app deliberately retains the existing localStorage key `minute-mat-v1` so upgrading the same website on the same device should preserve your history.
+- Explicit Apple iOS standalone display tags and Home Screen name.
+- Apple touch icon for the Home Screen.
+- Absolute Web App Manifest start URL, scope, and stable app ID.
+- Service-worker cache update to avoid serving an old page after deploying.
+- Existing workouts, ratings, class search, favorite instructors, and Supabase sync remain unchanged.
 
-## 2. Deploy with GitHub
-
-In your existing private GitHub repository, replace/upload the contents of this ZIP at the repository's **root**:
-
-- `public/`
-- `netlify/`
-- `netlify.toml`
-- `package.json`
-- `README.md`
-- `supabase/setup.sql` (for database setup)
-
-Commit to `main`. Your existing Netlify site should automatically deploy a new production build. The current `YOUTUBE_API_KEY` variable stays in Netlify; don't copy it into GitHub. If auto-deploy is disabled, check the Netlify repository connection and build settings (`npm run build`, publish `public`, functions `netlify/functions`).
-
-**Note:** Netlify manual static ZIP upload doesn't run a build or install functions; deploy from the already-connected GitHub repository to keep YouTube search and the new account-config function.
-
-## 3. Optional: enable private account sync (Supabase)
-
-**Ratings work without this step.** Sync won't be available until configured. For secure cross-device syncing:
-
-1. Open [Supabase](https://supabase.com/dashboard), create a personal project. This is a separate service from Google Cloud and Netlify.
-2. In Supabase's **SQL Editor**, run the complete SQL in [`supabase/setup.sql`](supabase/setup.sql). It creates `em_move_user_state` and enables row-level security (RLS), so only the signed-in account can read/write its own records.
-3. Under Supabase **Authentication → Providers**, enable Email sign-in. Email confirmation is recommended. Under **Authentication → URL Configuration**, set **Site URL** to `https://em-move.netlify.app` and add `https://em-move.netlify.app/**` to allowed redirect URLs.
-4. In Supabase project **Settings → API Keys**, copy the **Project URL** and **Publishable key** (`sb_publishable_...`; some projects may still show a legacy `anon` key). **Never use the secret/service_role key in a browser or the client config.**
-5. In your existing Netlify project's **Keys and secrets**, add TWO environment variables available to Functions in Production:
-   - `SUPABASE_URL`: your `https://<project-ref>.supabase.co` project URL
-   - `SUPABASE_PUBLISHABLE_KEY`: your Supabase publishable key (or legacy anon public key)
-
-   They are public browser configuration, unlike your secret YouTube API key. The Netlify function `app-config.mjs` returns only those public values to the app. Never put a Supabase service-role key here.
-6. Commit/deploy to `main` (or redeploy) after adding the two values. Check `https://em-move.netlify.app/.netlify/functions/app-config` returns `{"configured":true,...}`. A `false` response means a setting is missing.
-7. Open the site **on your iPhone** → **More → Account & sync** → create an account (confirm email if asked). Choose **Sync now** and verify “Synced to your account.” Then **sign in using the same account on your Mac** and sync. Both devices may keep a separate local copy but will share an account-scoped cloud snapshot. Don’t create separate accounts.
-
-### Privacy and safety notes
-
-- The cloud data is private through Supabase Auth and database row-level security; check RLS before storing real data.
-- The locally cached data stays on the device even after signing out. Don't use the same browser profile for different users unless you clear its local data after backing it up.
-- Cloud sync is **not end-to-end encrypted**; the service provider can technically access database data. Avoid entering sensitive medical details.
-- Cloud sync is optional and may require future maintenance and provider-plan monitoring. Export backups periodically. A quick app reinstall can delete locally stored data.
-- Ratings are only requested after you **log a completed YouTube class**; they are not a guarantee about workout safety or physical outcomes.
-
-## Test the release
-
-- Open Classes, search `20-minute Pilates`, and confirm real YouTube results display as cards.
-- Log a class and confirm the **How was that class?** rating screen appears. Rate it, return to Classes, and check the rating appears on the same card.
-- In Check-ins → Training history, click **Edit rating** to change it.
-- Reopen the app to confirm rating persistence.
-- If sync configured, sign in on one device, log a workout, then sign in on another device and check that it appears there. If not, read the status message under **Account & sync** and verify the Supabase SQL and settings.
-Supabase cloud syncing configured.
+**Note:** An installed web app is still web technology, not an App Store native app. Links to external sites (e.g., a YouTube video that blocks embedding) may open the browser by design. If tapping the Home Screen icon itself still opens Safari/Chrome, verify the iOS **Open as Web App** switch was on when the icon was created.

@@ -2,8 +2,8 @@
   "name": "EM-Move",
   "short_name": "EM-Move",
   "description": "At-home workouts, favorite instructors, class search, and progress tracking.",
-  "start_url": "./index.html",
-  "scope": "./",
+  "start_url": "/",
+  "scope": "/",
   "display": "standalone",
   "background_color": "#f6f5f2",
   "theme_color": "#151515",
@@ -26,5 +26,6 @@
       "type": "image/svg+xml",
       "purpose": "any"
     }
-  ]
+  ],
+  "id": "/"
 }
