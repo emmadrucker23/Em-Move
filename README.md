@@ -52,3 +52,4 @@ When prompted by `netlify link`, select the **existing em-move** project, not a 
 - `package.json` — minimal build command
 
 If live search isn't configured, the Classes tab still searches the built-in library **inside the app**; it won't open an external YouTube search page.
+YouTube search configuration updated.
