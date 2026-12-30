@@ -1,4 +1,4 @@
-/* EM-Move v21 · reliable YouTube instructor discovery, channel favorites and recommendations. */
+/* EM-Move v22 · resilient YouTube search and instructor favorites. */
 (() => {
   'use strict';
   const KEY='minute-mat-v1', PACE_KEY='pace-strength-v1', LEGACY_KEY='setrhythm-v1', EARLIER_KEY='emma-method-v3', PREVIOUS_KEY='form-lifelong-v2', OLD_KEY='the-long-game-v1';
@@ -80,6 +80,9 @@
   let view='today', period='week', classType='all', classQuery='', liveVideos=[], favoriteVideos=[], searchMode='curated', searching=false, searchFeedback='', searchSerial=0, lastPlayerFocus=null;
   const FAVORITE_VIDEO_CACHE='em-move-instructor-class-cache-v1';
   let channelSearchSerial=0, favoriteFetchStarted=new Set();
+  let classSearchController=null, channelLookupController=null, lastClassRequest=null;
+  const CLASS_SEARCH_CACHE='em-move-class-search-v22';
+  const favoriteFetchRetryAt=new Map();
 
   let cloudClient=null, cloudUser=null, cloudConfigured=false, cloudRevision=null, cloudBusy=false, cloudQueued=false, cloudTimeout=null;
   let cloudStatus='Not connected';
@@ -195,12 +198,50 @@
     if(old&&old.toLowerCase()!==name.toLowerCase())state.favoriteChanges[old.toLowerCase()]={name:old,active:false,updatedAt:now};
     state.favoriteChanges[name.toLowerCase()]={name,active:true,updatedAt:now};
     state.channelChanges[id]={id,name,active:true,updatedAt:now};
-    rebuildFavorites();save();renderVideos();renderSuggestions();maybeRefreshFavoriteVideos();
+    rebuildFavorites();save();renderVideos();renderSuggestions();
   }
   function renderFavorites(){
     $('favorite-instructors').innerHTML=state.favoriteInstructors.length?state.favoriteInstructors.map((name,i)=>`<span class="favorite-chip"><button type="button" class="favorite-browse" data-browse-favorite="${i}" aria-label="Show workouts from ${escapeHTML(name)}">${escapeHTML(name)}</button><button type="button" data-remove-favorite="${i}" aria-label="Remove ${escapeHTML(name)} from favorites">×</button></span>`).join(''):'<span class="favorites-empty">Find an instructor below, or favorite one from a class.</span>';
   }
   function preferredScore(v){return isFavorite(v.creator,v.channelId)?75:0;}
+  // A small on-device results cache reduces repeated YouTube API calls and makes
+  // revisiting the same search instant on slow mobile connections.
+  function readClassCache(){try{const v=JSON.parse(localStorage.getItem(CLASS_SEARCH_CACHE));return v&&typeof v==='object'&&!Array.isArray(v)?v:{};}catch{return {};}}
+  function cachedClasses(key){const x=readClassCache()[key];return x&&Date.now()-x.at<30*60*1000&&Array.isArray(x.videos)?x.videos:null;}
+  function saveClassCache(key,videos){try{const cache=readClassCache();cache[key]={at:Date.now(),videos:videos.slice(0,30)};const keys=Object.keys(cache).sort((a,b)=>(cache[b]?.at||0)-(cache[a]?.at||0));for(const k of keys.slice(12))delete cache[k];localStorage.setItem(CLASS_SEARCH_CACHE,JSON.stringify(cache));}catch{}}
+  // Network errors and timeouts get one bounded retry. Configuration and quota
+  // errors are shown immediately; we never repeatedly hit the YouTube quota.
+  async function youtubeRequest(url,{signal=null,retries=1}={}){
+    for(let attempt=0;attempt<=retries;attempt++){
+      if(signal?.aborted)throw Object.assign(Error('cancelled'),{name:'AbortError'});
+      const controller=new AbortController();
+      const cancel=()=>controller.abort();
+      signal?.addEventListener('abort',cancel,{once:true});
+      const timer=setTimeout(()=>controller.abort(),22000);
+      try{
+        const res=await fetch(url,{signal:controller.signal,headers:{Accept:'application/json'},cache:'no-store'});
+        const data=await res.json().catch(()=>({}));
+        if(!res.ok){const err=Error(data.error||'http_'+res.status);err.retryable=[502,503,504].includes(res.status)&&data.error!=='not_configured';throw err;}
+        if(!data||typeof data!=='object')throw Error('invalid_response');
+        return data;
+      }catch(err){
+        if(signal?.aborted)throw Object.assign(Error('cancelled'),{name:'AbortError'});
+        const timedOut=err.name==='AbortError';
+        const retryable=timedOut||err.name==='TypeError'||err.retryable;
+        if(attempt<retries&&retryable){await new Promise(resolve=>setTimeout(resolve,650));continue;}
+        if(timedOut)throw Object.assign(Error('timeout'),{name:'TimeoutError'});
+        throw err;
+      }finally{clearTimeout(timer);signal?.removeEventListener('abort',cancel);}
+    }
+  }
+  function classSearchError(err){
+    if(err?.name==='TimeoutError'||err?.name==='AbortError')return 'The search took too long. Showing saved classes. Try again.';
+    if(err?.message==='quota_exceeded')return 'YouTube’s daily search limit was reached. Your saved classes are still available.';
+    if(err?.message==='not_configured')return 'Live YouTube search is not configured. Showing saved classes.';
+    if(typeof navigator!=='undefined'&&navigator.onLine===false)return 'You appear to be offline. Showing saved classes.';
+    return 'YouTube is temporarily unavailable. Your saved classes are still here. Try again.';
+  }
+  function showClassRetry(visible){const button=$('retry-class-search');if(button)button.classList.toggle('hidden',!visible);}
   function getFavoriteCache(){try{return JSON.parse(localStorage.getItem(FAVORITE_VIDEO_CACHE))||{};}catch{return {};}}
   function refreshFavoriteCacheView(){
     const ids=new Set(state.favoriteChannels.map(c=>c.id)),cache=getFavoriteCache();
@@ -210,14 +251,13 @@
   function maybeRefreshFavoriteVideos(){
     refreshFavoriteCacheView();
     const cache=getFavoriteCache(),now=Date.now();
-    // Fetch only two channels automatically to stay gentle on the user's YouTube quota.
     for(const c of state.favoriteChannels.slice(0,2)){
-      if(favoriteFetchStarted.has(c.id)||now-(cache[c.id]?.updatedAt||0)<24*3600*1000)continue;
+      if(favoriteFetchStarted.has(c.id)||now-(cache[c.id]?.updatedAt||0)<24*3600*1000||now<(favoriteFetchRetryAt.get(c.id)||0))continue;
       favoriteFetchStarted.add(c.id);
-      fetch('/.netlify/functions/search-classes?channelId='+encodeURIComponent(c.id),{cache:'no-store'})
-        .then(r=>r.ok?r.json():Promise.reject(Error('unavailable')))
-        .then(data=>{if(!Array.isArray(data.videos))return;const next=getFavoriteCache();next[c.id]={updatedAt:Date.now(),videos:data.videos.slice(0,25)};localStorage.setItem(FAVORITE_VIDEO_CACHE,JSON.stringify(next));refreshFavoriteCacheView();renderSuggestions();})
-        .catch(()=>{});
+      youtubeRequest('/.netlify/functions/search-classes?channelId='+encodeURIComponent(c.id),{retries:0})
+        .then(data=>{if(!Array.isArray(data.videos))return;const next=getFavoriteCache();next[c.id]={updatedAt:Date.now(),videos:data.videos.slice(0,25)};try{localStorage.setItem(FAVORITE_VIDEO_CACHE,JSON.stringify(next));}catch{}refreshFavoriteCacheView();renderSuggestions();})
+        .catch(()=>{favoriteFetchRetryAt.set(c.id,Date.now()+10*60*1000);})
+        .finally(()=>favoriteFetchStarted.delete(c.id));
     }
   }
   function displayChannelCandidates(channels){
@@ -227,32 +267,42 @@
   let candidateChannels=[];
   async function findInstructorChannels(input){
     const q=String(input||'').trim().slice(0,65),serial=++channelSearchSerial;
+    channelLookupController?.abort();channelLookupController=new AbortController();
     if(q.length<2){$('instructor-search-status').textContent='Enter an instructor name.';return;}
     $('instructor-search-status').textContent='Searching YouTube channels…';$('instructor-results').replaceChildren();candidateChannels=[];
     $('find-instructor-submit').disabled=true;
     try{
-      const res=await fetch('/.netlify/functions/search-classes?mode=channels&q='+encodeURIComponent(q),{cache:'no-store'});
-      const data=await res.json();
-      if(!res.ok)throw Error(data.error||'Search unavailable');
+      const data=await youtubeRequest('/.netlify/functions/search-classes?mode=channels&q='+encodeURIComponent(q),{signal:channelLookupController.signal});
       if(serial!==channelSearchSerial)return;
       displayChannelCandidates((data.channels||[]).filter(c=>/^UC[\w-]{22}$/.test(c.id||'')&&typeof c.name==='string').slice(0,8));
-      $('instructor-search-status').textContent='Choose the correct YouTube channel.';
-    }catch(e){if(serial===channelSearchSerial)$('instructor-search-status').textContent=e.message==='quota_exceeded'?'YouTube search quota reached. Try again later.':'Couldn’t find channels right now. Try again shortly.';}
+      $('instructor-search-status').textContent=candidateChannels.length?'Choose the correct YouTube channel.':'No channels matched. Try the full instructor name.';
+    }catch(err){if(serial===channelSearchSerial)$('instructor-search-status').textContent=classSearchError(err)+' Tap Find to retry.';}
     finally{if(serial===channelSearchSerial)$('find-instructor-submit').disabled=false;}
   }
-  async function browseInstructor(name,id){
+  async function browseInstructor(name,id,{force=false}={}){
     const channel=id||channelFor(name)?.id;
     if(!channel){$('add-instructor').value=name;navigate('classes');await findInstructorChannels(name);return;}
     navigate('classes');classQuery='';classType='all';$('class-query').value='';$('video-duration').value='all';
-    const serial=++searchSerial;
-    $('class-search-status').textContent='Loading workouts from '+name+'…';searching=true;renderVideoSearchResults();
+    classSearchController?.abort();classSearchController=new AbortController();
+    const serial=++searchSerial,cacheKey='channel:'+channel;
+    lastClassRequest={type:'channel',name,id:channel};
+    searching=true;searchMode='curated';searchFeedback='';showClassRetry(false);renderVideoSearchResults();
     try{
-      const res=await fetch('/.netlify/functions/search-classes?channelId='+encodeURIComponent(channel),{cache:'no-store'});
-      const data=await res.json();if(!res.ok)throw Error(data.error||'unavailable');
+      const cached=!force?cachedClasses(cacheKey):null;
+      const data=cached?{videos:cached}:await youtubeRequest('/.netlify/functions/search-classes?channelId='+encodeURIComponent(channel),{signal:classSearchController.signal});
+      if(!cached&&Array.isArray(data.videos))saveClassCache(cacheKey,data.videos);
       if(serial!==searchSerial)return;
       liveVideos=Array.isArray(data.videos)?data.videos:[];searchMode='live';
+      if(liveVideos.length&&state.favoriteChannels.some(c=>c.id===channel)){
+        try{const entries=getFavoriteCache();entries[channel]={updatedAt:Date.now(),videos:liveVideos.slice(0,25)};localStorage.setItem(FAVORITE_VIDEO_CACHE,JSON.stringify(entries));refreshFavoriteCacheView();}catch{}
+      }
       searchFeedback=liveVideos.length?'Showing workouts from '+name+'.':'No compatible at-home workouts found on this channel.';
-    }catch(e){if(serial!==searchSerial)return;searchMode='curated';liveVideos=[];searchFeedback='Could not load this instructor’s workouts. Try again.';}
+    }catch(err){if(serial!==searchSerial)return;
+      const saved=favoriteVideos.filter(v=>v.channelId===channel);
+      liveVideos=saved;searchMode=saved.length?'live':'curated';
+      searchFeedback=saved.length?'Showing previously saved classes. '+classSearchError(err):classSearchError(err);
+      showClassRetry(true);
+    }
     finally{if(serial===searchSerial){searching=false;renderVideoSearchResults();renderSuggestions();}}
   }
   function ratingBoost(v){
@@ -366,7 +416,7 @@
     const duration=$('video-duration').value,opts=parseSearch(classQuery);
     let all=(searchMode==='live'?liveVideos:[...new Map([...VIDEO_LIBRARY,...favoriteVideos].map(v=>[v.id,v])).values()]);
     let videos=all.filter(v=>classType==='all'||v.type===classType)
-      .filter(v=>duration==='all'||(duration==='40'?v.minutes>=40:v.minutes===Number(duration)))
+      .filter(v=>duration==='all'||(duration==='40'?v.minutes>=38&&v.minutes<=49:Math.abs(v.minutes-Number(duration))<=(Number(duration)>=20?4:2)))
       .map(v=>({v,score:classQuery?scoreSearch(v,classQuery,opts):100+preferredScore(v)+ratingBoost(v)-(dayChoice()?.minutes?Math.abs(v.minutes-dayChoice().minutes):0)}))
       .filter(o=>o.score!==-Infinity).sort((a,b)=>b.score-a.score);
     return videos.map(o=>o.v);
@@ -380,47 +430,35 @@
     $$('[data-type]').forEach(b=>b.classList.toggle('selected',b.dataset.type===classType));
     renderFavorites();
   }
-  async function runClassSearch(){
+  async function runClassSearch({force=false}={}){
     const q=$('class-query').value.trim().slice(0,160);
+    classSearchController?.abort();classSearchController=new AbortController();
     const serial=++searchSerial;
-    classQuery=q;
-    if(!q){
-      searchMode='curated';liveVideos=[];searching=false;searchFeedback='';
-      renderVideoSearchResults();renderSuggestions();return;
-    }
-    // Show useful in-app matches immediately. Replace them with live YouTube cards
-    // only after the server function has returned valid results.
+    lastClassRequest={type:'query'};classQuery=q;showClassRetry(false);
+    if(!q){searchMode='curated';liveVideos=[];searching=false;searchFeedback='';$('class-search-submit').disabled=false;renderVideoSearchResults();renderSuggestions();return;}
     classType='all';$('video-duration').value='all';
-    searchMode='curated';liveVideos=[];searching=true;
-    searchFeedback='';renderVideoSearchResults();
+    searchMode='curated';liveVideos=[];searching=true;searchFeedback='';renderVideoSearchResults();
     $('class-search-submit').disabled=true;
-    let timer;
     try{
-      const controller=new AbortController();
-      timer=setTimeout(()=>controller.abort(),13000);
+      // Previous versions missed this declaration, causing every search to fail.
+      const opts=parseSearch(q);
       const favoriteName=opts.favoriteMention,selectedChannel=favoriteName?channelFor(favoriteName):null;
-      const url='/.netlify/functions/search-classes?q='+encodeURIComponent(selectedChannel?q.replace(new RegExp(favoriteName.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'),'ig'),'').trim()||'workout':q)+(selectedChannel?'&channelId='+encodeURIComponent(selectedChannel.id):'');
-      const response=await fetch(url,{signal:controller.signal,headers:{'Accept':'application/json'},cache:'no-store'});
-      const data=await response.json().catch(()=>({}));
-      if(!response.ok)throw new Error(data.error||'unavailable');
-      if(!Array.isArray(data.videos))throw new Error('invalid_response');
+      const term=selectedChannel?q.replace(new RegExp(favoriteName.replace(/[-/\^$*+?.()|[\]{}]/g,'\\$&'),'ig'),'').trim()||'workout':q;
+      const url='/.netlify/functions/search-classes?q='+encodeURIComponent(term)+(selectedChannel?'&channelId='+encodeURIComponent(selectedChannel.id):'');
+      const cacheKey='search:'+term.toLowerCase()+':'+(selectedChannel?.id||'all');
+      const cached=!force?cachedClasses(cacheKey):null;
+      const data=cached?{videos:cached}:await youtubeRequest(url,{signal:classSearchController.signal});
+      if(!Array.isArray(data.videos))throw Error('invalid_response');
+      if(!cached)saveClassCache(cacheKey,data.videos);
       if(serial!==searchSerial)return;
       const safe=data.videos.filter(v=>v&&/^[\w-]{11}$/.test(v.id)&&typeof v.title==='string'&&typeof v.creator==='string'&&Number(v.minutes)>0&&Number(v.minutes)<=90)
         .map(v=>({...v,minutes:Number(v.minutes),views:Number(v.views)||0,patterns:Array.isArray(v.patterns)?v.patterns:[],gear:['none','bands','dumbbells'].includes(v.gear)?v.gear:'none',level:v.level||'all',type:['strength','posture','pilates','cardio','recovery'].includes(v.type)?v.type:'strength',desc:String(v.desc||'').slice(0,200)})).slice(0,30);
-      if(safe.length){
-        liveVideos=safe;searchMode='live';
-        searchFeedback=`New YouTube classes found. Watch them here in EM-Move.`;
-      }else{
-        searchFeedback='No new results for that search. Showing your class library.';
-      }
+      if(safe.length){liveVideos=safe;searchMode='live';searchFeedback='';}
+      else{searchFeedback='No new videos for that search. Showing your class library.';}
     }catch(err){
       if(serial!==searchSerial)return;
-      searchFeedback=err.name==='AbortError'?'Live search timed out. Showing classes from your library.':
-        err.message==='not_configured'||err.message==='unavailable'?'Showing your class library. Live discovery needs a YouTube connection.':
-        err.message==='quota_exceeded'?'YouTube search limit reached today. Showing your class library.':
-        'Couldn’t load new classes. Showing your class library.';
+      searchFeedback=classSearchError(err);showClassRetry(true);
     }finally{
-      clearTimeout(timer);
       if(serial===searchSerial){searching=false;$('class-search-submit').disabled=false;renderVideoSearchResults();renderSuggestions();}
     }
   }
@@ -601,7 +639,8 @@
       const el=e.target.closest('[data-log-video]');if(el)logVideo(el.dataset.logVideo);
     }));
     $('class-search-form').addEventListener('submit',e=>{e.preventDefault();runClassSearch();});
-    $('clear-class-search').addEventListener('click',()=>{searchSerial++;searching=false;$('class-search-submit').disabled=false;$('class-query').value='';classQuery='';searchMode='curated';liveVideos=[];searchFeedback='';classType='all';$('video-duration').value='all';renderVideos();renderSuggestions();});
+    $('retry-class-search').addEventListener('click',()=>lastClassRequest?.type==='channel'?browseInstructor(lastClassRequest.name,lastClassRequest.id,{force:true}):runClassSearch({force:true}));
+    $('clear-class-search').addEventListener('click',()=>{classSearchController?.abort();searchSerial++;searching=false;showClassRetry(false);$('class-search-submit').disabled=false;$('class-query').value='';classQuery='';searchMode='curated';liveVideos=[];searchFeedback='';classType='all';$('video-duration').value='all';renderVideos();renderSuggestions();});
     $('close-player').addEventListener('click',closeVideoPlayer);
     $('video-player').addEventListener('click',e=>{if(e.target===$('video-player'))closeVideoPlayer();});
     document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('video-player').classList.contains('hidden'))closeVideoPlayer();});

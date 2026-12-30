@@ -15,7 +15,7 @@
 <link href="icon.svg" rel="icon" type="image/svg+xml"/>
 <link rel="apple-touch-icon" href="/icon-192.png"/>
 <link href="manifest.webmanifest" rel="manifest"/>
-<link href="styles.css?v=21" rel="stylesheet"/>
+<link href="styles.css?v=22" rel="stylesheet"/>
 </head>
 <body>
 <div class="app" id="app">
@@ -83,7 +83,7 @@
 <p id="instructor-search-status" class="instructor-search-status" role="status" aria-live="polite"></p>
 <div id="instructor-results" class="instructor-results"></div>
 </div>
-<div class="class-search-feedback"><p class="class-search-status" id="class-search-status" role="status" aria-live="polite"></p></div>
+<div class="class-search-feedback"><p class="class-search-status" id="class-search-status" role="status" aria-live="polite"></p><button type="button" id="retry-class-search" class="subtle-link hidden">Retry search</button></div>
 <div class="class-filters"><div aria-label="Class type" class="filter-scroll" id="type-filters" role="group"><button class="filter-chip selected" data-type="all">All classes</button><button class="filter-chip" data-type="strength">Strength</button><button class="filter-chip" data-type="posture" type="button">Back &amp; posture</button><button class="filter-chip" data-type="pilates">Pilates</button><button class="filter-chip" data-type="cardio">Cardio</button><button class="filter-chip" data-type="recovery">Yoga &amp; recovery</button></div><label class="duration-filter">TIME <select id="video-duration"><option value="all">Any duration</option><option value="10">10 minutes</option><option value="15">15 minutes</option><option value="20">20 minutes</option><option value="30">30 minutes</option><option value="40">40–45 minutes</option></select></label></div>
 <div class="class-results-meta"><span id="video-result-count">CURATED CLASSES</span></div>
 <div class="video-grid" id="video-grid"></div>
@@ -150,6 +150,6 @@
   </form>
 </div>
 <script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
-<script defer src="exercises.js?v=21"></script><script defer src="app.js?v=21"></script>
+<script defer src="exercises.js?v=21"></script><script defer src="app.js?v=22"></script>
 </body>
 </html>

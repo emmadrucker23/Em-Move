@@ -1,36 +1,36 @@
-# EM-Move Version 21 — instructor favorites fix
+# EM-Move v22 — resilient YouTube search
 
-Use this update for the **existing** `em-move.netlify.app` project. This is a full GitHub/Netlify project, **not** a static Netlify Drop upload. It keeps your existing YouTube API key and optional Supabase syncing. It keeps the previous local-storage key `minute-mat-v1` and database schema.
+A targeted update for the existing EM-Move project. It preserves the black-and-ivory design, workouts, history, Supabase account sync, goals, favorite instructors, and YouTube integration. **No new API key or database migration is required.**
 
-## What was fixed
+## What was wrong
 
-Previously, typing an instructor name and pressing Add merely saved the text; it did not find their actual YouTube channel or provide their classes. Favorite suggestions were mostly limited to the short built-in class library. Version 21 addresses both issues:
+The previous main class-search handler used an undefined variable (`opts`). That triggered a JavaScript exception before the request to YouTube could be sent. It could look intermittent because other controls (such as channel browsing or the built-in class library) followed different paths.
 
-- **Find an instructor:** Classes → Find a YouTube instructor → type the instructor's name → Find → choose the correct YouTube channel with **Favorite channel**. This uses the existing server-side YouTube API, not an invented list.
-- **Browse a favorite:** Tap the saved instructor's name to display that channel's home-friendly videos directly in EM-Move.
-- **Favorite a class creator:** Use the star on a newly discovered video to save that creator's channel.
-- **Recommended classes:** The app prioritizes favorited instructors, and caches a limited number of their channel's workouts locally for daily suggestions. It refreshes up to two channels per day on a given device to limit YouTube API quota usage; you can always browse any saved instructor manually.
-- **Legacy favorites:** Previously saved text-only favorite names are kept. Tap one to find and connect the correct channel once.
-- **Phone app updates:** The app CSS/JS cache query versions and service worker cache were incremented to help iPhone Home Screen installations receive the changes.
+## Fixes
 
-## Deploy to the existing app
+- Declares and uses search options correctly, so the main Find classes button reaches the existing Netlify search function.
+- Keeps local library cards visible during a request or when it fails; shows a clear message and a **Retry search** button.
+- Retries transient network/502-504 failures once, with a 22-second per-attempt timeout; never automatically retries daily quota or missing-key errors.
+- Cancels a previous active search when a new search starts to prevent stale results overwriting the latest query.
+- Caches successfully returned class results locally for up to 30 minutes (maximum 12 recent searches) to reduce repeated YouTube requests and survive brief interruptions. Retrying intentionally bypasses the cache.
+- A video of 19–24 minutes can appear in the 20-minute filter rather than requiring an exact metadata duration.
+- Instructor channels load through the same timeout/retry safeguards; previously saved results can be shown if loading a favorite instructor's channel fails.
+- Prevents simultaneous duplicate API requests when favoriting a channel and immediately browsing it.
+- Prevents a failed background favorite-instructor refresh from getting permanently stuck; uses a 10-minute cooldown before trying that channel again.
+- Refreshes the service-worker cache version to reduce stale offline pages after deploying.
 
-1. **First back up your workouts:** Open current EM-Move → More → Data & backup → Export backup. Ensure you are syncing to your Supabase account if you've enabled it.
-2. Download and unzip this ZIP.
-3. Open the existing private GitHub repository `emmadrucker23/Em-Move`.
-4. Upload/replace the ZIP contents **at the repository root** (folders `public/`, `netlify/`, `supabase/` plus `netlify.toml`, `package.json`, `README.md`). Commit to `main`.
-5. In Netlify → existing **em-move** project → Deploys, confirm the GitHub commit shows **Live**. Do not create a new site or upload the ZIP in Netlify Drop.
-6. Open `https://em-move.netlify.app/` in Safari and test Classes. If your Home Screen version is still old, close/reopen it and check Safari first. Do **not** delete the old installed app until your workout history is backed up and your account is synced.
+## Safe preview deployment
 
-## Required services
+1. **Keep your exported backup** in iCloud Drive.
+2. Open your existing GitHub repository and select the **`preview` branch** in the branch selector. Confirm the branch selector says `preview` before changing files.
+3. Unzip this package and upload the **contents** to the root of that `preview` branch, replacing matching files and keeping `public/`, `netlify/`, and `supabase/` folders.
+4. Commit the files to `preview`. Netlify can deploy it at `https://preview--em-move.netlify.app` **if branch deploys are enabled**. If that address isn't available, enable branch deploys in your existing Netlify project. Don't create a second main website.
+5. Test searching for `20 minute Pilates` and `Move With Nicole`. Add a favorite instructor and tap their name to browse classes. Test retry behavior by temporarily turning off Wi-Fi and cellular data, then restoring connection and tapping Retry.
+6. **Do not sign in to your real Supabase account in a preview version**, because its configuration may point to the same production database and could sync test changes into your real account.
+7. Once confirmed working, merge the `preview` branch into `main` on GitHub (or upload the same files to `main`). Netlify will deploy your existing `em-move.netlify.app` production site.
 
-- Existing `YOUTUBE_API_KEY` in Netlify Functions environment is used for channel lookup and videos. No new key needed.
-- Supabase `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, account login, workouts, ratings, and backups are otherwise unchanged.
-- YouTube search requests consume YouTube Data API quota; frequent searches or channel refreshes may reach the project's daily limit.
-- YouTube videos that disallow embedding may require watching on YouTube; EM-Move normally plays embeddable videos inside the app.
+**iPhone update:** Close and reopen the installed app after the production deploy. If it still shows the previous interface, open the site in Safari to compare; avoid deleting app data or reinstalling until backed up and sync confirmed.
 
-## Tests performed
+## Verification
 
-- Browser interaction tests (simulated YouTube responses) for instructor lookup, channel selection, in-app channel browsing, recommendations, save/reopen, and removal.
-- Server function tests (simulated YouTube API responses) for channel discovery, channel-specific videos, and regular workout search.
-- Live YouTube API could not be exercised without access to your private key; test with your already configured Netlify site after deployment.
+The app was exercised in a phone-sized browser with **simulated** Netlify API responses: regular search, instructor lookup/favorite, failed requests, retry, and cache reuse. No JavaScript page errors were observed in those tests. The live Netlify video-search endpoint independently returned YouTube results during the check. An actual iPhone Home Screen deployment was not modified or tested remotely.
